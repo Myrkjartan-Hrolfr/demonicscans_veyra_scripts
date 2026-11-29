@@ -27,7 +27,7 @@ test('Castle settings normalize five independent live damage targets', () => {
   assert.equal(defaults.settings.attackCooldownMs, 100);
   assert.equal(Object.values(defaults.settings.targets).length, 5);
   assert.equal(
-    Object.values(defaults.settings.targets).every((target) => target.enabled && target.mode === 'max-damage'),
+    Object.values(defaults.settings.targets).every((target) => target.enabled && target.mode === 'max-exp'),
     true,
   );
 
@@ -53,7 +53,7 @@ test('Castle settings normalize five independent live damage targets', () => {
     specificPatternEnabled: false,
     specificPattern: { skillIds: [], useStaminaPotions: false, useManaPotions: false },
   });
-  assert.equal(saved.targets['bloodbound-hall'].mode, 'max-damage');
+  assert.equal(saved.targets['bloodbound-hall'].mode, 'max-exp');
   assert.equal(saved.skill, '-4');
   assert.equal(saved.attackCooldownMs, 2000);
 });
@@ -73,5 +73,5 @@ test('Castle associates rooms by live labels and remembers discovered monster na
   ]);
   assert.equal(merged.changed, true);
   assert.equal(merged.settings.discoveredNames['vizier-hall'], 'A Newly Rolled Royal Vizier');
-  assert.equal(prince.settingsForLocation(merged.settings, location).target.mode, 'max-damage');
+  assert.equal(prince.settingsForLocation(merged.settings, location).target.mode, 'max-exp');
 });

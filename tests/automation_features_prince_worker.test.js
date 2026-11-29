@@ -110,10 +110,15 @@ function healingPotion({ invId = 'hp-1', quantity = 3 } = {}) {
 function battleDocument({
   joined,
   ownDamage = 0,
+  expCapDamage = 600,
   playerHp = 10_000,
   playerMaxHp = 10_000,
   potions = [],
 }) {
+  const expCap = element({
+    text: `EXP Cap Deal ~${expCapDamage} dmg to hit cap`,
+    one: { '.label': element({ text: 'EXP Cap' }) },
+  });
   const row = element({
     one: {
       '.lb-name a': element({ attrs: { href: '/player.php?pid=159129' } }),
@@ -129,7 +134,7 @@ function battleDocument({
       '#stamina_span': element({ text: '1,000' }),
     },
     many: {
-      '.stat-block': [],
+      '.stat-block': [expCap],
       '.loot-card .chip, .loot-stats .chip': [],
       '.lb-list .lb-row': joined ? [row] : [],
       '.potion-card[data-inv-id][data-item-id]': potions,
@@ -149,7 +154,7 @@ test('Castle plan uses rooms rather than fixed monster or instance ids', () => {
   assert.equal(plan[0].monsterId, 'random-700');
 });
 
-test('Castle worker joins, heals at zero player HP and reaches live maximum HP damage', async () => {
+test('Castle worker joins, heals at zero player HP and stops at the live experience cap', async () => {
   const config = createDefaultConfig();
   for (const target of Object.values(config.routes.prince.settings.targets)) target.enabled = false;
   config.routes.prince.settings.targets['vizier-hall'].enabled = true;
@@ -211,7 +216,7 @@ test('Castle worker joins, heals at zero player HP and reaches live maximum HP d
         ok: true,
         status: 200,
         text: '',
-        json: { status: 'success', damage: 800, hp: { value: 100, max: 1000 } },
+        json: { status: 'success', damage: 400, hp: { value: 500, max: 1000 } },
       };
     },
     getUserId: async () => 159129,
@@ -244,6 +249,6 @@ test('Castle worker joins, heals at zero player HP and reaches live maximum HP d
     'A Newly Rolled Royal Vizier',
   );
   const progress = worker.statusView.snapshot().entries[0];
-  assert.equal(progress.targetDamage, 1000);
-  assert.equal(progress.currentDamage, 1000);
+  assert.equal(progress.targetDamage, 600);
+  assert.equal(progress.currentDamage, 600);
 });

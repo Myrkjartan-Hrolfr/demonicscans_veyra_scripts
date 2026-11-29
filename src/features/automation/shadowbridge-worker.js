@@ -362,6 +362,7 @@ function createShadowbridgeWorker({
       mode: target.target.mode,
       damage: target.target.damage,
       isBoss: target.isBoss,
+      allowMaxExp: target.allowMaxExp === true || target.isBoss === true,
       snapshot,
     });
   }

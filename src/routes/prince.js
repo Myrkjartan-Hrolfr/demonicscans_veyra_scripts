@@ -26,7 +26,7 @@ const PRINCE_TARGETS = Object.freeze(
 
 const SKILL_ID_SET = new Set(shadowbridge.SHADOWBRIDGE_SKILLS.map((skill) => skill.id));
 const DAMAGE_MODES = Object.freeze([
-  Object.freeze({ id: 'max-damage', label: 'Max damage (current max HP)' }),
+  Object.freeze({ id: 'max-exp', label: 'Max experience (read live)' }),
   Object.freeze({ id: 'kill', label: 'Kill monster' }),
   Object.freeze({ id: 'custom', label: 'Custom damage' }),
 ]);
@@ -60,9 +60,10 @@ function normalizeMonsterName(value) {
 }
 
 function normalizeTarget(value) {
+  const requestedMode = value?.mode === 'max-damage' ? 'max-exp' : value?.mode;
   return {
     enabled: typeof value?.enabled === 'boolean' ? value.enabled : true,
-    mode: DAMAGE_MODE_SET.has(value?.mode) ? value.mode : 'max-damage',
+    mode: DAMAGE_MODE_SET.has(requestedMode) ? requestedMode : 'max-exp',
     damage: normalizeDamageTarget(value?.damage, DEFAULT_DAMAGE),
     specificPatternEnabled: value?.specificPatternEnabled === true,
     specificPattern: normalizePattern(value?.specificPattern),

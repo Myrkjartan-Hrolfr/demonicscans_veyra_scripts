@@ -25,6 +25,7 @@ function attackPlan(scans, settings, processed = new Set()) {
         name: monster.name || selected.displayName,
         location: scan.location,
         target: selected.target,
+        allowMaxExp: true,
         targetId: selected.definition.id,
         isBoss: selected.definition.isBoss,
         sequence: sequence++,

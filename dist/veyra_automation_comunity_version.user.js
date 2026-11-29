@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.11.15
+// @version      0.11.16
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7144,6 +7144,7 @@
             name: monster.name || selected.displayName,
             location: scan.location,
             target: selected.target,
+            allowMaxExp: true,
             targetId: selected.definition.id,
             isBoss: selected.definition.isBoss,
             sequence: sequence++,
@@ -9470,6 +9471,7 @@
           mode: target.target.mode,
           damage: target.target.damage,
           isBoss: target.isBoss,
+          allowMaxExp: target.allowMaxExp === true || target.isBoss === true,
           snapshot,
         });
       }
@@ -27245,7 +27247,7 @@
 
     const SKILL_ID_SET = new Set(shadowbridge.SHADOWBRIDGE_SKILLS.map((skill) => skill.id));
     const DAMAGE_MODES = Object.freeze([
-      Object.freeze({ id: 'max-damage', label: 'Max damage (current max HP)' }),
+      Object.freeze({ id: 'max-exp', label: 'Max experience (read live)' }),
       Object.freeze({ id: 'kill', label: 'Kill monster' }),
       Object.freeze({ id: 'custom', label: 'Custom damage' }),
     ]);
@@ -27279,9 +27281,10 @@
     }
 
     function normalizeTarget(value) {
+      const requestedMode = value?.mode === 'max-damage' ? 'max-exp' : value?.mode;
       return {
         enabled: typeof value?.enabled === 'boolean' ? value.enabled : true,
-        mode: DAMAGE_MODE_SET.has(value?.mode) ? value.mode : 'max-damage',
+        mode: DAMAGE_MODE_SET.has(requestedMode) ? requestedMode : 'max-exp',
         damage: normalizeDamageTarget(value?.damage, DEFAULT_DAMAGE),
         specificPatternEnabled: value?.specificPatternEnabled === true,
         specificPattern: normalizePattern(value?.specificPattern),
