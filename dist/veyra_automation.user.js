@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.11.17
+// @version      0.11.18
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -3594,6 +3594,14 @@
         }
 
         if (run.target?.monsterId !== next.monsterId) run = saveRun(logic.selectTarget(run, next, domain.id, t));
+
+        // Normal wave monsters open directly from their card. Their page either
+        // already reports Joined or exposes the battle-page join control handled
+        // by startFight(). The separate hub join handshake is boss-only.
+        if (next.settingsGroup === 'monsters' && next.joined === false) {
+          openBattle(run, t);
+          return;
+        }
 
         if (next.joined === false) {
           if (!logic.actionReady(run, 'join', t)) {

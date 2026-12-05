@@ -808,6 +808,25 @@ test('an unjoined boss is joined on the hub and its battle opened with veyra_vis
   assert.equal(logic.fightCount(run, '557602201'), 1);
 });
 
+test('an unjoined normal monster opens its battle directly without the boss hub join handshake', () => {
+  const env = createEnv({
+    routeId: 'wave3',
+    configure: (config) => {
+      for (const boss of Object.values(config.routes.wave3.settings.bosses)) boss.enabled = false;
+      config.routes.wave3.settings.monsters['lizardman-warmage'].enabled = true;
+    },
+  });
+  const doc = hubDoc({
+    cards: [monsterCard({ id: 580917365, name: 'lizardman warmage', joined: '0', userdmg: '0' })],
+  });
+  const { win, worker } = env.page(`${HUB}?gate=3&wave=8&veyra_visit=v1`, doc);
+  env.clock.time += 1_500;
+  worker.tick();
+  assert.deepEqual(env.posts, []);
+  assert.deepEqual(win.replaced, ['https://demonicscans.org/battle.php?id=580917365&veyra_visit=v1']);
+  assert.equal(env.run().target.settingsGroup, 'monsters');
+});
+
 test('a joined boss below its target opens the battle directly', () => {
   const env = createEnv({ routeId: 'wave3' });
   const doc = hubDoc({
