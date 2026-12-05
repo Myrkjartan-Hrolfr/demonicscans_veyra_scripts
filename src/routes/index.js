@@ -10,6 +10,7 @@
 
 const buildProfile = require('../build-profile');
 const olympus = require('./olympus');
+const eventmobs = require('./eventmobs');
 const pvp = require('./pvp');
 const adventurers = require('./adventurers');
 const crucible = require('./crucible');
@@ -23,6 +24,7 @@ const ROUTE_LIST = Object.freeze([
   shadowcollection,
   wave3,
   olympus,
+  eventmobs,
   adventurers,
   ...(buildProfile.includeShadowbridge ? [shadowbridge] : []),
   prince,

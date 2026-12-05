@@ -8,8 +8,9 @@ const { formatGameNumber, parseGameNumber } = require('../../core/numbers');
 const protocol = require('../../core/protocol');
 const wave3 = require('../../routes/wave3');
 const olympus = require('../../routes/olympus');
+const eventmobs = require('../../routes/eventmobs');
 
-const BOSS_ROUTE_IDS = Object.freeze(['wave3', 'olympus']);
+const BOSS_ROUTE_IDS = Object.freeze(['wave3', 'olympus', 'eventmobs']);
 const RUN_KEY = 'veyra:bossworker:run:v1';
 const OWNER_KEY = 'veyra:bossworker:owner:v1';
 const RUN_VERSION = 1;
@@ -59,10 +60,17 @@ const ROUTE_DOMAINS = Object.freeze({
       }),
     ),
   ),
+  eventmobs: Object.freeze([eventmobs.EVENT_DOMAIN]),
 });
 
 function routeLabel(routeId) {
-  return routeId === 'wave3' ? wave3.label : routeId === 'olympus' ? olympus.label : String(routeId);
+  return routeId === 'wave3'
+    ? wave3.label
+    : routeId === 'olympus'
+      ? olympus.label
+      : routeId === 'eventmobs'
+        ? eventmobs.label
+        : String(routeId);
 }
 
 function allDomains(routeId) {
@@ -78,6 +86,7 @@ function hubRouteForUrl(url) {
   if (!url) return null;
   if (wave3.matchesUrl(url)) return 'wave3';
   if (olympus.matchesUrl(url)) return 'olympus';
+  if (eventmobs.matchesUrl(url)) return 'eventmobs';
   return null;
 }
 
@@ -85,6 +94,7 @@ function domainIdForUrl(routeId, url) {
   if (!url) return null;
   if (routeId === 'wave3') return wave3.domainForUrl(url)?.id || null;
   if (routeId === 'olympus') return olympus.domainForUrl(url)?.id || null;
+  if (routeId === 'eventmobs') return eventmobs.matchesUrl(url) ? eventmobs.EVENT_DOMAIN.id : null;
   return null;
 }
 

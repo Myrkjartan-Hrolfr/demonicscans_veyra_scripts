@@ -365,6 +365,25 @@ test('enabled monster farming attacks every living instance of the selected spec
   assert.equal(matches.every((match) => match.damageValue === 25e6), true);
 });
 
+test('Dragon Realm event mobs form an independent route and match every enabled instance', () => {
+  const config = createDefaultConfig();
+  config.routes.eventmobs.settings.monsters['blightwing-drake'].enabled = true;
+  config.routes.eventmobs.settings.monsters['blightwing-drake'].damage = '10m';
+  const plan = logic.buildPlan('eventmobs', config.routes.eventmobs);
+  assert.deepEqual(plan.map((domain) => domain.id), ['dragon-realm']);
+  const matches = logic.matchHubBosses({
+    bosses: plan[0].bosses,
+    summons: [],
+    cards: [
+      { monsterId: 'd1', name: 'blightwing drake', dead: false, joined: false, userDamage: 0 },
+      { monsterId: 'd2', name: 'Blightwing Drake', dead: false, joined: true, userDamage: 1e6 },
+      { monsterId: 'g1', name: 'fernfang goblin', dead: false, joined: false, userDamage: 0 },
+    ],
+  });
+  assert.deepEqual(matches.map((match) => match.monsterId), ['d1', 'd2']);
+  assert.equal(matches.every((match) => match.damageValue === 10e6), true);
+});
+
 test('Wave 3 Phase 2 boss names map back to their configured Phase 1 bosses', () => {
   const plan = logic.buildPlan('wave3', createDefaultConfig().routes.wave3);
   const phaseTwoNames = [
@@ -518,6 +537,7 @@ test('hub URLs map to their route and domain', () => {
   const url = (search) => new URL(`${HUB}${search}`);
   assert.equal(logic.hubRouteForUrl(url('?gate=3&wave=8')), 'wave3');
   assert.equal(logic.hubRouteForUrl(url('?gate=5&wave=17&veyra_visit=x')), 'olympus');
+  assert.equal(logic.hubRouteForUrl(url('?event=13&wave=116')), 'eventmobs');
   assert.equal(logic.hubRouteForUrl(url('?gate=3&wave=3')), 'wave3');
   assert.equal(logic.domainIdForUrl('olympus', url('?gate=5&wave=17')), 'zeus');
   assert.equal(logic.domainIdForUrl('wave3', url('?gate=3&wave=8')), 'wave3');

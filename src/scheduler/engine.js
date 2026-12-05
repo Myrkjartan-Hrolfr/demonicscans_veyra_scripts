@@ -83,6 +83,25 @@ function createSchedulerEngine({ win, store, sessionStore, ui }) {
     return normalized;
   }
 
+  function setAutomationEnabled(enabled, now = Date.now()) {
+    const config = loadConfig();
+    config.enabled = enabled === true;
+    const saved = saveConfig(config);
+    if (!saved.enabled) {
+      const runtime = loadRuntime(now);
+      const visit = normalizeVisit(runtime.activeVisit);
+      if (visit) {
+        requestVisitDrain(visit);
+        setStatus(`STOP requested; waiting for ${label(visit.taskId)} to stop safely …`);
+      } else {
+        store.remove(COMMAND_KEY);
+        setStatus('Paused');
+      }
+    }
+    tick();
+    return saved.enabled;
+  }
+
   function updateRouteConfig(routeId, mutator, now = Date.now()) {
     const config = loadConfig();
     const routeConfig = config.routes[routeId];
@@ -595,6 +614,7 @@ function createSchedulerEngine({ win, store, sessionStore, ui }) {
     stopPolling,
     tick,
     runRouteNow,
+    setAutomationEnabled,
     updateRouteConfig,
   };
 }

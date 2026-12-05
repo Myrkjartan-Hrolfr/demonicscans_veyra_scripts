@@ -48,6 +48,18 @@ const STYLES = `
     content: ''; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px;
     border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 2px #24263a;
   }
+  #${UI_ID}-quick-toggle {
+    position: fixed; right: 66px; bottom: 72px; z-index: 10001;
+    min-width: 64px; height: 40px; padding: 0 10px;
+    border: 1px solid #3ecf78; border-radius: 12px; background: #173625;
+    box-shadow: 0 10px 24px rgba(0,0,0,.6); color: #a9f5c7;
+    font: 900 12px/1 system-ui,sans-serif; cursor: pointer;
+  }
+  #${UI_ID}-quick-toggle[data-enabled="true"] {
+    border-color: #ff6262; background: #541d24; color: #fff;
+    box-shadow: 0 0 0 2px rgba(255,98,98,.24), 0 10px 24px rgba(0,0,0,.65);
+  }
+  #${UI_ID}-quick-toggle:active { transform: scale(.97); }
   #${UI_ID}-backdrop {
     position: fixed; inset: 0; z-index: 2147483646; border: 0;
     background: rgba(0,0,0,.62); opacity: 0; pointer-events: none;
@@ -143,6 +155,7 @@ const STYLES = `
   .${UI_ID}__hint { color: #9aa0be; font-size: 11px; }
   @media (max-width: 480px) {
     #${UI_ID}-trigger { right: 12px; bottom: 68px; }
+    #${UI_ID}-quick-toggle { right: 62px; bottom: 68px; min-width: 62px; }
     .${UI_ID}__route { padding: 10px; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -215,20 +228,23 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     (doc.head || doc.documentElement || doc.body)?.appendChild(style);
   }
 
-  function resetTriggerPlacement(trigger) {
-    for (const property of ['left', 'top', 'right', 'bottom']) trigger.style.removeProperty?.(property);
-    trigger.dataset.anchored = 'false';
+  function resetTriggerPlacement(trigger, quickToggle = null) {
+    for (const element of [trigger, quickToggle].filter(Boolean)) {
+      for (const property of ['left', 'top', 'right', 'bottom']) element.style.removeProperty?.(property);
+      element.dataset.anchored = 'false';
+    }
   }
 
   // Places the trigger next to the site's own settings button without
   // covering the site's other floating controls.
   function syncTriggerPlacement() {
     const trigger = byId(`${UI_ID}-trigger`);
+    const quickToggle = byId(`${UI_ID}-quick-toggle`);
     if (!trigger) return;
     const reference = byId(SITE_SETTINGS_TRIGGER_ID);
     const referenceRect = reference?.getBoundingClientRect?.();
     if (!referenceRect || referenceRect.width <= 0 || referenceRect.height <= 0) {
-      resetTriggerPlacement(trigger);
+      resetTriggerPlacement(trigger, quickToggle);
       return;
     }
 
@@ -262,7 +278,7 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     const placement =
       candidates.find((c) => insideViewport(c) && !overlaps(c)) || candidates.find(insideViewport);
     if (!placement) {
-      resetTriggerPlacement(trigger);
+      resetTriggerPlacement(trigger, quickToggle);
       return;
     }
 
@@ -271,6 +287,18 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     trigger.style.right = 'auto';
     trigger.style.bottom = 'auto';
     trigger.dataset.anchored = 'true';
+    if (quickToggle) {
+      const quickRect = quickToggle.getBoundingClientRect?.() || { width: 64 };
+      const quickWidth = quickRect.width > 0 ? quickRect.width : 64;
+      const left = placement.left - quickWidth - gap >= 8
+        ? placement.left - quickWidth - gap
+        : placement.left + width + gap;
+      quickToggle.style.left = `${Math.round(left)}px`;
+      quickToggle.style.top = `${Math.round(placement.top)}px`;
+      quickToggle.style.right = 'auto';
+      quickToggle.style.bottom = 'auto';
+      quickToggle.dataset.anchored = 'true';
+    }
   }
 
   function showMainView() {
@@ -709,11 +737,29 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     injectStyles();
     const root = make('div', { id: UI_ID });
 
+    const toggleAutomation = () => {
+      const config = state.actions.loadConfig();
+      if (typeof state.actions.setAutomationEnabled === 'function') {
+        state.actions.setAutomationEnabled(!config.enabled);
+      } else {
+        state.actions.saveConfig({ ...config, enabled: !config.enabled });
+        state.actions.tick();
+      }
+    };
+
     const trigger = make('button', { id: `${UI_ID}-trigger`, type: 'button', title: 'Veyra Automation', text: '🔄' });
     trigger.setAttribute?.('aria-label', 'Open Veyra Automation');
     trigger.setAttribute?.('aria-controls', `${UI_ID}-drawer`);
     trigger.setAttribute?.('aria-expanded', 'false');
     trigger.addEventListener('click', () => setDrawerOpen(true));
+
+    const quickToggle = make('button', {
+      id: `${UI_ID}-quick-toggle`,
+      type: 'button',
+      title: 'Start or stop Veyra Automation immediately',
+    });
+    quickToggle.setAttribute?.('aria-label', 'Start or stop Veyra Automation');
+    quickToggle.addEventListener('click', toggleAutomation);
 
     const backdrop = make('button', { id: `${UI_ID}-backdrop`, type: 'button', title: 'Close menu' });
     backdrop.hidden = true;
@@ -733,11 +779,7 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     const body = make('div', { className: cls('body') });
     const topRow = make('div', { className: cls('top-row') });
     const toggle = make('button', { id: `${UI_ID}-toggle`, className: cls('primary'), type: 'button' });
-    toggle.addEventListener('click', () => {
-      const config = state.actions.loadConfig();
-      state.actions.saveConfig({ ...config, enabled: !config.enabled });
-      state.actions.tick();
-    });
+    toggle.addEventListener('click', toggleAutomation);
 
     topRow.appendChild(toggle);
 
@@ -776,6 +818,7 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     drawer.appendChild(body);
     drawer.appendChild(subdrawer);
     root.appendChild(trigger);
+    root.appendChild(quickToggle);
     root.appendChild(backdrop);
     root.appendChild(drawer);
     doc.body.appendChild(root);
@@ -801,6 +844,12 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     }
     const trigger = byId(`${UI_ID}-trigger`);
     if (trigger) trigger.dataset.running = String(config.enabled);
+    const quickToggle = byId(`${UI_ID}-quick-toggle`);
+    if (quickToggle) {
+      quickToggle.textContent = config.enabled ? 'STOP' : 'START';
+      quickToggle.dataset.enabled = String(config.enabled);
+      quickToggle.setAttribute?.('aria-pressed', String(config.enabled));
+    }
 
     const status = byId(`${UI_ID}-status`);
     if (status) {
