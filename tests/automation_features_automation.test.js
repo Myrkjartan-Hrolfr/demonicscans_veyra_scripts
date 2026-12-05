@@ -345,6 +345,26 @@ test('Wave 3 bosses are matched by exact name, ordinary monsters never', () => {
   );
 });
 
+test('enabled monster farming attacks every living instance of the selected species', () => {
+  const config = createDefaultConfig();
+  config.routes.wave3.settings.monsters['lizardman-vanguard'].enabled = true;
+  config.routes.wave3.settings.monsters['lizardman-vanguard'].damage = '25m';
+  const domain = logic.buildPlan('wave3', config.routes.wave3)[0];
+  const matches = logic.matchHubBosses({
+    bosses: domain.bosses,
+    summons: [],
+    cards: [
+      { monsterId: 'v1', name: 'lizardman vanguard', dead: false, joined: false, userDamage: 0 },
+      { monsterId: 'v2', name: 'Lizardman Vanguard', dead: false, joined: true, userDamage: 5e6 },
+      { monsterId: 'v3', name: 'lizardman vanguard', dead: true, joined: true, userDamage: 0 },
+      { monsterId: 'w1', name: 'lizardman warmage', dead: false, joined: false, userDamage: 0 },
+    ],
+  });
+  assert.deepEqual(matches.map((match) => match.monsterId), ['v1', 'v2']);
+  assert.equal(matches.every((match) => match.settingsGroup === 'monsters'), true);
+  assert.equal(matches.every((match) => match.damageValue === 25e6), true);
+});
+
 test('Wave 3 Phase 2 boss names map back to their configured Phase 1 bosses', () => {
   const plan = logic.buildPlan('wave3', createDefaultConfig().routes.wave3);
   const phaseTwoNames = [
@@ -498,9 +518,11 @@ test('hub URLs map to their route and domain', () => {
   const url = (search) => new URL(`${HUB}${search}`);
   assert.equal(logic.hubRouteForUrl(url('?gate=3&wave=8')), 'wave3');
   assert.equal(logic.hubRouteForUrl(url('?gate=5&wave=17&veyra_visit=x')), 'olympus');
-  assert.equal(logic.hubRouteForUrl(url('?gate=3&wave=3')), null);
+  assert.equal(logic.hubRouteForUrl(url('?gate=3&wave=3')), 'wave3');
   assert.equal(logic.domainIdForUrl('olympus', url('?gate=5&wave=17')), 'zeus');
   assert.equal(logic.domainIdForUrl('wave3', url('?gate=3&wave=8')), 'wave3');
+  assert.equal(logic.domainIdForUrl('wave3', url('?gate=3&wave=3')), 'wave1');
+  assert.equal(logic.domainIdForUrl('wave3', url('?gate=3&wave=5')), 'wave2');
   assert.equal(
     logic.withVisit('/battle.php?id=5', 'v1').href,
     'https://demonicscans.org/battle.php?id=5&veyra_visit=v1',

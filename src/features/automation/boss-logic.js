@@ -38,15 +38,16 @@ const RUN_PHASES = Object.freeze(['hub', 'opening', 'battle', 'duel', 'returning
 
 // ------------------------------------------------------------------ routes
 
-const WAVE3_DOMAIN = Object.freeze({
-  id: 'wave3',
-  label: 'Wave 3',
-  path: wave3.path,
-  bosses: Object.freeze(Object.values(wave3.WAVE3_BOSSES)),
-});
-
 const ROUTE_DOMAINS = Object.freeze({
-  wave3: Object.freeze([WAVE3_DOMAIN]),
+  wave3: Object.freeze(
+    wave3.WAVE3_DOMAINS.map((domain) => Object.freeze({
+      id: domain.id,
+      label: domain.label,
+      path: wave3.domainPath(domain),
+      bosses: domain.bosses,
+      monsters: domain.monsters,
+    })),
+  ),
   olympus: Object.freeze(
     olympus.OLYMPUS_DOMAINS.map((domain) =>
       Object.freeze({
@@ -54,6 +55,7 @@ const ROUTE_DOMAINS = Object.freeze({
         label: domain.label,
         path: olympus.domainPath(domain),
         bosses: domain.bosses,
+        monsters: domain.monsters,
       }),
     ),
   ),
@@ -81,7 +83,7 @@ function hubRouteForUrl(url) {
 
 function domainIdForUrl(routeId, url) {
   if (!url) return null;
-  if (routeId === 'wave3') return wave3.matchesUrl(url) ? WAVE3_DOMAIN.id : null;
+  if (routeId === 'wave3') return wave3.domainForUrl(url)?.id || null;
   if (routeId === 'olympus') return olympus.domainForUrl(url)?.id || null;
   return null;
 }
@@ -163,10 +165,10 @@ function withActualPhaseOneDamage(target, actualDamage) {
 // are left out, so they are never visited.
 function buildPlan(routeId, routeConfig) {
   const configured = routeConfig?.settings?.bosses || {};
+  const configuredMonsters = routeConfig?.settings?.monsters || {};
   const plan = [];
   for (const domain of allDomains(routeId)) {
-    const bosses = domain.bosses.map((boss) => {
-      const saved = configured[boss.id];
+    const makeTarget = (boss, saved, settingsGroup) => {
       const phase1Damage = String(saved?.damage || boss.defaultDamage || '3b');
       const phase1DamageValue = parseGameNumber(phase1Damage) || parseGameNumber(boss.defaultDamage) || 3e9;
       const phased = boss.phase3 === true;
@@ -195,8 +197,13 @@ function buildPlan(routeId, routeConfig) {
         phase2DamageValue,
         phase3Damage,
         phase3DamageValue,
+        settingsGroup,
       };
-    });
+    };
+    const bosses = domain.bosses.map((boss) => makeTarget(boss, configured[boss.id], 'bosses'));
+    bosses.push(...(domain.monsters || []).map((monster) =>
+      makeTarget(monster, configuredMonsters[monster.id], 'monsters'),
+    ));
     if (bosses.some((boss) => boss.enabled)) {
       plan.push({ id: domain.id, label: domain.label, path: domain.path, bosses });
     }
@@ -287,6 +294,7 @@ function matchHubBosses({ bosses = [], summons = [], cards = [] }) {
       phase2DamageValue: boss.phase2DamageValue,
       phase3Damage: boss.phase3Damage,
       phase3DamageValue: boss.phase3DamageValue,
+      settingsGroup: boss.settingsGroup || 'bosses',
     };
     const sorted = [...matched].sort(
       (left, right) =>
@@ -509,6 +517,7 @@ function normalizeTarget(value) {
   return {
     monsterId,
     bossId: String(value.bossId || ''),
+    settingsGroup: value.settingsGroup === 'monsters' ? 'monsters' : 'bosses',
     name: String(value.name || ''),
     domainId: String(value.domainId || ''),
     phased,

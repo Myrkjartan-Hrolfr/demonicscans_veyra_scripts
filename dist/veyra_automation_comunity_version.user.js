@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.11.16
+// @version      0.11.17
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -2426,15 +2426,16 @@
 
     // ------------------------------------------------------------------ routes
 
-    const WAVE3_DOMAIN = Object.freeze({
-      id: 'wave3',
-      label: 'Wave 3',
-      path: wave3.path,
-      bosses: Object.freeze(Object.values(wave3.WAVE3_BOSSES)),
-    });
-
     const ROUTE_DOMAINS = Object.freeze({
-      wave3: Object.freeze([WAVE3_DOMAIN]),
+      wave3: Object.freeze(
+        wave3.WAVE3_DOMAINS.map((domain) => Object.freeze({
+          id: domain.id,
+          label: domain.label,
+          path: wave3.domainPath(domain),
+          bosses: domain.bosses,
+          monsters: domain.monsters,
+        })),
+      ),
       olympus: Object.freeze(
         olympus.OLYMPUS_DOMAINS.map((domain) =>
           Object.freeze({
@@ -2442,6 +2443,7 @@
             label: domain.label,
             path: olympus.domainPath(domain),
             bosses: domain.bosses,
+            monsters: domain.monsters,
           }),
         ),
       ),
@@ -2469,7 +2471,7 @@
 
     function domainIdForUrl(routeId, url) {
       if (!url) return null;
-      if (routeId === 'wave3') return wave3.matchesUrl(url) ? WAVE3_DOMAIN.id : null;
+      if (routeId === 'wave3') return wave3.domainForUrl(url)?.id || null;
       if (routeId === 'olympus') return olympus.domainForUrl(url)?.id || null;
       return null;
     }
@@ -2551,10 +2553,10 @@
     // are left out, so they are never visited.
     function buildPlan(routeId, routeConfig) {
       const configured = routeConfig?.settings?.bosses || {};
+      const configuredMonsters = routeConfig?.settings?.monsters || {};
       const plan = [];
       for (const domain of allDomains(routeId)) {
-        const bosses = domain.bosses.map((boss) => {
-          const saved = configured[boss.id];
+        const makeTarget = (boss, saved, settingsGroup) => {
           const phase1Damage = String(saved?.damage || boss.defaultDamage || '3b');
           const phase1DamageValue = parseGameNumber(phase1Damage) || parseGameNumber(boss.defaultDamage) || 3e9;
           const phased = boss.phase3 === true;
@@ -2583,8 +2585,13 @@
             phase2DamageValue,
             phase3Damage,
             phase3DamageValue,
+            settingsGroup,
           };
-        });
+        };
+        const bosses = domain.bosses.map((boss) => makeTarget(boss, configured[boss.id], 'bosses'));
+        bosses.push(...(domain.monsters || []).map((monster) =>
+          makeTarget(monster, configuredMonsters[monster.id], 'monsters'),
+        ));
         if (bosses.some((boss) => boss.enabled)) {
           plan.push({ id: domain.id, label: domain.label, path: domain.path, bosses });
         }
@@ -2675,6 +2682,7 @@
           phase2DamageValue: boss.phase2DamageValue,
           phase3Damage: boss.phase3Damage,
           phase3DamageValue: boss.phase3DamageValue,
+          settingsGroup: boss.settingsGroup || 'bosses',
         };
         const sorted = [...matched].sort(
           (left, right) =>
@@ -2897,6 +2905,7 @@
       return {
         monsterId,
         bossId: String(value.bossId || ''),
+        settingsGroup: value.settingsGroup === 'monsters' ? 'monsters' : 'bosses',
         name: String(value.name || ''),
         domainId: String(value.domainId || ''),
         phased,
@@ -3512,7 +3521,7 @@
         const plan = logic.buildPlan(routeId, loadRouteConfig(routeId));
 
         if (plan.length === 0) {
-          finish(run, 'done', `${label}: no bosses are enabled.`, t);
+          finish(run, 'done', `${label}: no bosses or monster species are enabled.`, t);
           return;
         }
 
@@ -3557,16 +3566,16 @@
 
         if (!dom.hasBossList(doc)) {
           if (t - rt.startedAt < TIMING.hubEmptyWaitMs) {
-            log('Waiting for the boss list to render.');
+            log('Waiting for the monster list to render.');
             return;
           }
           if (logic.actionExhausted(run, 'reload-hub')) {
-            log(`The ${domain.label} boss list did not render; skipping it.`, 'warn');
-            advanceDomain({ ...run, lastError: `${domain.label} boss list did not render.` }, plan, t);
+            log(`The ${domain.label} monster list did not render; skipping it.`, 'warn');
+            advanceDomain({ ...run, lastError: `${domain.label} monster list did not render.` }, plan, t);
             return;
           }
           run = saveRun(logic.recordAction(run, 'reload-hub', t));
-          log('The boss list did not render; reloading the hub.', 'warn');
+          log('The monster list did not render; reloading the hub.', 'warn');
           navigate(domain.path, run.visitId);
           return;
         }
@@ -3996,16 +4005,22 @@
         if (state?.running) {
           log(`Monster Auto Battle is already running against ${run.target.name}; watching it.`);
         } else if (!alreadyDone) {
-          const bossSettings = routeConfig?.settings?.bosses?.[run.target.bossId] || {};
+          const isMonster = run.target.settingsGroup === 'monsters';
+          const targetSettings = routeConfig?.settings?.[isMonster ? 'monsters' : 'bosses']?.[run.target.bossId] || {};
+          const fallbackSkills = isMonster
+            ? (routeConfig?.settings?.monsterSkills?.length ? [...routeConfig.settings.monsterSkills] : ['0'])
+            : skills;
           const attackPlan = {
-            fallbackSkillIds: skills,
-            useGlobal: effectiveRouteGlobalPattern(store, run.routeId, routeConfig?.settings?.useGlobalPattern),
+            fallbackSkillIds: fallbackSkills,
+            useGlobal: isMonster
+              ? routeConfig?.settings?.monsterUseGlobalPattern === true
+              : effectiveRouteGlobalPattern(store, run.routeId, routeConfig?.settings?.useGlobalPattern),
             globalPattern: effectiveGlobalPattern(
               store,
               normalizeConfig(store.read(CONFIG_KEY)).attack.globalPattern,
             ),
-            useSpecific: bossSettings.specificPatternEnabled === true,
-            specificPattern: bossSettings.specificPattern,
+            useSpecific: targetSettings.specificPatternEnabled === true,
+            specificPattern: targetSettings.specificPattern,
           };
           const activePattern = attackPlan.useSpecific
             ? attackPlan.specificPattern
@@ -27070,10 +27085,149 @@
       getRoute,
     };
   },
+  "routes/monster-farming-settings.js": function (module, exports, require) {
+    'use strict';
+
+    const { normalizeDamageTarget } = require('../core/numbers');
+    const {
+      STANDARD_SKILLS,
+      normalizeSkills,
+    } = require('./boss-settings');
+    const {
+      attackSettingsForStore,
+      availableAttacks,
+      normalizePattern,
+      renderPatternEditor,
+    } = require('../scheduler/attack-settings');
+
+    function normalizeMonsterFarmingSettings(value, monsters) {
+      const result = {};
+      for (const monster of monsters) {
+        const saved = value?.monsters?.[monster.id];
+        result[monster.id] = {
+          name: monster.name,
+          enabled: saved?.enabled === true,
+          damage: normalizeDamageTarget(saved?.damage, monster.defaultDamage || '1m'),
+          specificPatternEnabled: saved?.specificPatternEnabled === true,
+          specificPattern: normalizePattern(saved?.specificPattern),
+        };
+      }
+      return {
+        monsters: result,
+        monsterSkills: normalizeSkills(value?.monsterSkills),
+        monsterUseGlobalPattern: value?.monsterUseGlobalPattern === true,
+      };
+    }
+
+    function renderMonsterFarmingSettings(ctx, sections) {
+      ctx.addSectionTitle('Monster farming attacks');
+      const skillGroup = ctx.make('div', { className: ctx.cls('setting') });
+      ctx.addCheckbox({
+        id: 'monster-use-global-pattern',
+        label: 'Global attack pattern for normal monsters',
+        checked: ctx.settings.monsterUseGlobalPattern,
+        parent: skillGroup,
+        onChange(checked) {
+          ctx.settings = ctx.updateSettings((settings) => {
+            settings.monsterUseGlobalPattern = checked;
+          });
+        },
+      });
+      for (const skill of STANDARD_SKILLS) {
+        ctx.addCheckbox({
+          id: `monster-skill-${skill.id}`,
+          label: `${skill.name} (${skill.cost.toLocaleString('en-US')} stamina)`,
+          checked: ctx.settings.monsterSkills.includes(skill.id),
+          parent: skillGroup,
+          onChange(checked) {
+            ctx.settings = ctx.updateSettings((settings) => {
+              const selected = new Set(settings.monsterSkills);
+              if (checked) selected.add(skill.id);
+              else selected.delete(skill.id);
+              settings.monsterSkills = [...selected];
+            });
+          },
+        });
+      }
+      skillGroup.appendChild(ctx.make('div', {
+        className: ctx.cls('hint'),
+        text: 'These attacks and patterns are independent from the boss settings.',
+      }));
+      ctx.container.appendChild(skillGroup);
+
+      for (const section of sections) {
+        ctx.addSectionTitle(`${section.title} — monsters`);
+        for (const monster of section.monsters) {
+          const saved = ctx.settings.monsters[monster.id];
+          ctx.addCheckbox({
+            id: `monster-${monster.id}-enabled`,
+            label: `Farm all ${monster.name}`,
+            checked: saved.enabled,
+            onChange(checked) {
+              ctx.settings = ctx.updateSettings((settings) => {
+                settings.monsters[monster.id].enabled = checked;
+              });
+            },
+          });
+          const patternHost = ctx.make('div', { className: ctx.cls('setting') });
+          ctx.addCheckbox({
+            id: `monster-${monster.id}-specific-pattern`,
+            label: `Use specific attack pattern for ${monster.name}`,
+            checked: saved.specificPatternEnabled,
+            parent: patternHost,
+            onChange(checked) {
+              ctx.settings = ctx.updateSettings((settings) => {
+                settings.monsters[monster.id].specificPatternEnabled = checked;
+              });
+            },
+          });
+          renderPatternEditor(
+            { ...ctx, container: patternHost },
+            {
+              id: `monster-${monster.id}-pattern`,
+              title: 'Specific attack pattern',
+              pattern: normalizePattern(saved.specificPattern),
+              attacks: availableAttacks(attackSettingsForStore(ctx.loadConfig?.()?.attack || {}, ctx.store)),
+              onChange(next, rerender) {
+                ctx.settings = ctx.updateSettings((settings) => {
+                  settings.monsters[monster.id].specificPattern = next;
+                });
+                if (rerender) ctx.rerender?.();
+              },
+            },
+          );
+          ctx.container.appendChild(patternHost);
+          ctx.addTextInput({
+            id: `monster-${monster.id}-damage`,
+            label: 'Damage target per monster (e.g. 1m, 500m)',
+            value: saved.damage,
+            placeholder: monster.defaultDamage || '1m',
+            inputMode: 'decimal',
+            onChange(value) {
+              const next = ctx.updateSettings((settings) => {
+                settings.monsters[monster.id].damage = normalizeDamageTarget(
+                  value,
+                  monster.defaultDamage || '1m',
+                );
+              });
+              ctx.settings = next;
+              return next.monsters[monster.id].damage;
+            },
+          });
+        }
+      }
+    }
+
+    module.exports = { normalizeMonsterFarmingSettings, renderMonsterFarmingSettings };
+  },
   "routes/olympus.js": function (module, exports, require) {
     'use strict';
 
     const { normalizeBossSettings, renderBossSettings } = require('./boss-settings');
+    const {
+      normalizeMonsterFarmingSettings,
+      renderMonsterFarmingSettings,
+    } = require('./monster-farming-settings');
 
     const boss = (id, name, options = {}) => Object.freeze({
       id,
@@ -27083,6 +27237,7 @@
       ...options,
     });
     const phasedBoss = (id, name) => boss(id, name, { phase3: true, defaultPhase3Damage: '0' });
+    const monster = (id, name) => Object.freeze({ id, name, defaultDamage: '1m' });
 
     // One scheduler page for all Olympus domains; a visit walks through them in
     // this order. Each domain has a herald and its god.
@@ -27095,6 +27250,13 @@
           boss('oceanus', 'Oceanus The Water Titan'),
           boss('poseidon-emperor', 'Poseidon, The Sea Emperor'),
         ]),
+        monsters: Object.freeze([
+          monster('dark-siren', 'Dark Siren'), monster('deep-sea-beast', 'Deep Sea Beast'),
+          monster('kraken', 'Kraken'), monster('merfolk', 'Merfolk'),
+          monster('scylla', 'Scylla, Devourer of Sailors'), monster('crab-king', 'The Crab King'),
+          monster('triton-warrior', 'Triton Warrior'), monster('water-nymph', 'Water Nymph'),
+          monster('charybdis', 'Charybdis, Living Maelstrom'),
+        ]),
       }),
       Object.freeze({
         id: 'hermes',
@@ -27103,6 +27265,11 @@
         bosses: Object.freeze([
           boss('pan', 'Pan, Wild Herald of Hermes'),
           phasedBoss('hermes', 'Hermes, Divine Herald of the Endless Road'),
+        ]),
+        monsters: Object.freeze([
+          monster('caduceus-acolyte', 'Caduceus Acolyte'), monster('gilded-trickster', 'Gilded Trickster'),
+          monster('market-shadow', 'Market Shadow'), monster('roadside-bandit', 'Roadside Bandit'),
+          monster('silver-sandal-runner', 'Silver Sandal Runner'), monster('winged-courier', 'Winged Courier'),
         ]),
       }),
       Object.freeze({
@@ -27113,6 +27280,11 @@
           boss('orion', 'Orion, Eternal Hunter of Artemis'),
           phasedBoss('artemis', 'Artemis, Divine Huntress of the Moonlit Wilds'),
         ]),
+        monsters: Object.freeze([
+          monster('forest-nymph-archer', 'Forest Nymph Archer'), monster('lunar-wolf', 'Lunar Wolf'),
+          monster('moonlit-huntress', 'Moonlit Huntress'), monster('sacred-bear', 'Sacred Bear'),
+          monster('silver-stag-guardian', 'Silver Stag Guardian'), monster('twilight-tracker', 'Twilight Tracker'),
+        ]),
       }),
       Object.freeze({
         id: 'poseidon',
@@ -27121,6 +27293,11 @@
         bosses: Object.freeze([
           boss('triton', 'Triton, Herald of the Deep Crown'),
           phasedBoss('poseidon', 'Poseidon, Sovereign of the Drowned Steps'),
+        ]),
+        monsters: Object.freeze([
+          monster('abyssal-hoplite', 'Abyssal Hoplite'), monster('coral-gorgon', 'Coral Gorgon'),
+          monster('leviathan-warden', 'Leviathan Warden'), monster('maelstrom-cavalier', 'Maelstrom Cavalier'),
+          monster('tideglass-magus', 'Tideglass Magus'), monster('trenchborn-oracle', 'Trenchborn Oracle'),
         ]),
       }),
       Object.freeze({
@@ -27131,6 +27308,11 @@
           boss('deimos', 'Deimos, Herald of Panic'),
           phasedBoss('ares', 'Ares, Sovereign of the Red Bastion'),
         ]),
+        monsters: Object.freeze([
+          monster('ashen-chariot-raider', 'Ashen Chariot Raider'), monster('blood-oath-myrmidon', 'Blood-Oath Myrmidon'),
+          monster('bronze-legionnaire', 'Bronze Legionnaire'), monster('fury-touched-champion', 'Fury-Touched Champion'),
+          monster('spearwall-hoplite', 'Spearwall Hoplite'), monster('warhound-of-enyo', 'Warhound of Enyo'),
+        ]),
       }),
       Object.freeze({
         id: 'apollo',
@@ -27139,6 +27321,11 @@
         bosses: Object.freeze([
           boss('asclepius', 'Asclepius, Herald of Golden Mercy'),
           phasedBoss('apollo', 'Apollo, Sovereign of the Sun Basilica'),
+        ]),
+        monsters: Object.freeze([
+          monster('basilica-exorcist', 'Basilica Exorcist'), monster('dawn-choir-acolyte', 'Dawn Choir Acolyte'),
+          monster('golden-lyrist', 'Golden Lyrist'), monster('laurel-flamekeeper', 'Laurel Flamekeeper'),
+          monster('radiant-python', 'Radiant Python'), monster('sun-lance-centaur', 'Sun-Lance Centaur'),
         ]),
       }),
       Object.freeze({
@@ -27149,6 +27336,11 @@
           boss('nike', 'Nike, Herald of Unbroken Victory'),
           phasedBoss('athena', 'Athena, Sovereign of the Ivory War Library'),
         ]),
+        monsters: Object.freeze([
+          monster('aegis-hoplite', 'Aegis Hoplite'), monster('bronze-automaton', 'Bronze Automaton'),
+          monster('gorgon-sigil-warden', 'Gorgon-Sigil Warden'), monster('ivory-spearmaster', 'Ivory Spearmaster'),
+          monster('owl-eyed-scribe', 'Owl-Eyed Scribe'), monster('strategy-shade', 'Strategy Shade'),
+        ]),
       }),
       Object.freeze({
         id: 'hera',
@@ -27157,6 +27349,11 @@
         bosses: Object.freeze([
           boss('nemesis', 'Nemesis, Herald of Reckoning'),
           phasedBoss('hera', 'Hera, Sovereign of the Crown Court'),
+        ]),
+        monsters: Object.freeze([
+          monster('argive-lion', 'Argive Lion'), monster('crowned-handmaiden', 'Crowned Handmaiden'),
+          monster('oathbound-judge', 'Oathbound Judge'), monster('peacock-sentinel', 'Peacock Sentinel'),
+          monster('royal-scepter-mage', 'Royal Scepter Mage'), monster('vowbreaker-shade', 'Vowbreaker Shade'),
         ]),
       }),
       Object.freeze({
@@ -27167,11 +27364,17 @@
           boss('aeolus', 'Aeolus, Herald of Bound Winds'),
           phasedBoss('zeus', 'Zeus, Sovereign of the Storm Throne'),
         ]),
+        monsters: Object.freeze([
+          monster('aetheric-cyclops', 'Aetheric Cyclops'), monster('lightning-hoplite', 'Lightning Hoplite'),
+          monster('oracle-of-dodona', 'Oracle of Dodona'), monster('skyfire-giant', 'Skyfire Giant'),
+          monster('storm-eagle', 'Storm Eagle'), monster('thundercloud-harpy', 'Thundercloud Harpy'),
+        ]),
       }),
     ]);
 
     const OLYMPUS_GATE = '5';
     const OLYMPUS_BOSSES = Object.freeze(OLYMPUS_DOMAINS.flatMap((domain) => domain.bosses));
+    const OLYMPUS_MONSTERS = Object.freeze(OLYMPUS_DOMAINS.flatMap((domain) => domain.monsters));
 
     function domainPath(domain) {
       return `/active_wave.php?gate=${OLYMPUS_GATE}&wave=${domain.wave}`;
@@ -27195,6 +27398,7 @@
       initialDelayMs: 5 * 60_000,
       OLYMPUS_DOMAINS,
       OLYMPUS_BOSSES,
+      OLYMPUS_MONSTERS,
       domainForUrl,
       domainPath,
 
@@ -27203,17 +27407,27 @@
       },
 
       createDefaultSettings() {
-        return normalizeBossSettings(null, OLYMPUS_BOSSES);
+        return {
+          ...normalizeBossSettings(null, OLYMPUS_BOSSES),
+          ...normalizeMonsterFarmingSettings(null, OLYMPUS_MONSTERS),
+        };
       },
 
       normalizeSettings(value) {
-        return normalizeBossSettings(value, OLYMPUS_BOSSES);
+        return {
+          ...normalizeBossSettings(value, OLYMPUS_BOSSES),
+          ...normalizeMonsterFarmingSettings(value, OLYMPUS_MONSTERS),
+        };
       },
 
       renderSettings(ctx) {
         renderBossSettings(
           ctx,
           OLYMPUS_DOMAINS.map((domain) => ({ title: domain.label, bosses: domain.bosses })),
+        );
+        renderMonsterFarmingSettings(
+          ctx,
+          OLYMPUS_DOMAINS.map((domain) => ({ title: domain.label, monsters: domain.monsters })),
         );
       },
     });
@@ -28350,6 +28564,10 @@
 
     const { potionsOfType } = require('../core/potions');
     const { normalizeBossSettings, renderBossSettings } = require('./boss-settings');
+    const {
+      normalizeMonsterFarmingSettings,
+      renderMonsterFarmingSettings,
+    } = require('./monster-farming-settings');
 
     // Boss names identify the bosses on the page and must not be editable
     // through persisted data.
@@ -28389,11 +28607,52 @@
     });
 
     const BOSS_LIST = Object.freeze(Object.values(WAVE3_BOSSES));
+    const WAVE1_MONSTERS = Object.freeze([
+      ['goblin-skirmisher', 'Goblin Skirmisher'],
+      ['goblin-slinger', 'Goblin Slinger'],
+      ['hobgoblin-spearman', 'Hobgoblin Spearman'],
+      ['orc-bonecrusher', 'Orc Bonecrusher'],
+      ['orc-grunt', 'Orc Grunt'],
+    ].map(([id, name]) => Object.freeze({ id, name, defaultDamage: '1m' })));
+    const WAVE2_MONSTERS = Object.freeze([
+      ['lizardman-flamecaster', 'Lizardman Flamecaster'],
+      ['lizardman-shadowclaw', 'Lizardman Shadowclaw'],
+      ['troll-brawler', 'Troll Brawler'],
+      ['troll-ravager', 'Troll Ravager'],
+    ].map(([id, name]) => Object.freeze({ id, name, defaultDamage: '1m' })));
+    const WAVE3_STAGE_MONSTERS = Object.freeze([
+      ['lizardman-bloodpriest', 'Lizardman Bloodpriest'],
+      ['lizardman-dreadblade', 'Lizardman Dreadblade'],
+      ['lizardman-guardian', 'Lizardman Guardian'],
+      ['lizardman-juggernaut', 'Lizardman Juggernaut'],
+      ['lizardman-vanguard', 'Lizardman Vanguard'],
+      ['lizardman-warmage', 'Lizardman Warmage'],
+    ].map(([id, name]) => Object.freeze({ id, name, defaultDamage: '1m' })));
+    const WAVE3_DOMAINS = Object.freeze([
+      Object.freeze({ id: 'wave1', label: 'Grakthar — Wave 1', wave: 3, bosses: Object.freeze([]), monsters: WAVE1_MONSTERS }),
+      Object.freeze({ id: 'wave2', label: 'Grakthar — Wave 2', wave: 5, bosses: Object.freeze([]), monsters: WAVE2_MONSTERS }),
+      Object.freeze({ id: 'wave3', label: 'Grakthar — Wave 3', wave: 8, bosses: BOSS_LIST, monsters: WAVE3_STAGE_MONSTERS }),
+    ]);
+    const WAVE3_MONSTERS = Object.freeze(WAVE3_DOMAINS.flatMap((domain) => domain.monsters));
+
+    function domainPath(domain) {
+      return `/active_wave.php?gate=3&wave=${domain.wave}`;
+    }
+
+    function domainForUrl(url) {
+      if (!/\/active_wave\.php\/?$/i.test(url.pathname) || url.searchParams.get('gate') !== '3') return null;
+      const wave = Number(url.searchParams.get('wave'));
+      return WAVE3_DOMAINS.find((domain) => domain.wave === wave) || null;
+    }
 
     function normalizeSettings(value) {
       // useStaminaPotions is kept for wave_3_boss_manager.js and is derived from
       // the page's potion selection in finalizeRouteConfig.
-      return { useStaminaPotions: false, ...normalizeBossSettings(value, BOSS_LIST) };
+      return {
+        useStaminaPotions: false,
+        ...normalizeBossSettings(value, BOSS_LIST),
+        ...normalizeMonsterFarmingSettings(value, WAVE3_MONSTERS),
+      };
     }
 
     module.exports = Object.freeze({
@@ -28405,13 +28664,13 @@
       maxVisitMs: 15 * 60_000,
       initialDelayMs: 30 * 60_000,
       WAVE3_BOSSES,
+      WAVE3_DOMAINS,
+      WAVE3_MONSTERS,
+      domainForUrl,
+      domainPath,
 
       matchesUrl(url) {
-        return (
-          /\/active_wave\.php\/?$/i.test(url.pathname) &&
-          url.searchParams.get('gate') === '3' &&
-          url.searchParams.get('wave') === '8'
-        );
+        return Boolean(domainForUrl(url));
       },
 
       createDefaultSettings() {
@@ -28431,6 +28690,10 @@
 
       renderSettings(ctx) {
         renderBossSettings(ctx, [{ title: 'Bosses', bosses: BOSS_LIST }]);
+        renderMonsterFarmingSettings(
+          ctx,
+          WAVE3_DOMAINS.map((domain) => ({ title: domain.label, monsters: domain.monsters })),
+        );
       },
     });
   },

@@ -337,7 +337,7 @@ function createBossWorker({
     const plan = logic.buildPlan(routeId, loadRouteConfig(routeId));
 
     if (plan.length === 0) {
-      finish(run, 'done', `${label}: no bosses are enabled.`, t);
+      finish(run, 'done', `${label}: no bosses or monster species are enabled.`, t);
       return;
     }
 
@@ -382,16 +382,16 @@ function createBossWorker({
 
     if (!dom.hasBossList(doc)) {
       if (t - rt.startedAt < TIMING.hubEmptyWaitMs) {
-        log('Waiting for the boss list to render.');
+        log('Waiting for the monster list to render.');
         return;
       }
       if (logic.actionExhausted(run, 'reload-hub')) {
-        log(`The ${domain.label} boss list did not render; skipping it.`, 'warn');
-        advanceDomain({ ...run, lastError: `${domain.label} boss list did not render.` }, plan, t);
+        log(`The ${domain.label} monster list did not render; skipping it.`, 'warn');
+        advanceDomain({ ...run, lastError: `${domain.label} monster list did not render.` }, plan, t);
         return;
       }
       run = saveRun(logic.recordAction(run, 'reload-hub', t));
-      log('The boss list did not render; reloading the hub.', 'warn');
+      log('The monster list did not render; reloading the hub.', 'warn');
       navigate(domain.path, run.visitId);
       return;
     }
@@ -821,16 +821,22 @@ function createBossWorker({
     if (state?.running) {
       log(`Monster Auto Battle is already running against ${run.target.name}; watching it.`);
     } else if (!alreadyDone) {
-      const bossSettings = routeConfig?.settings?.bosses?.[run.target.bossId] || {};
+      const isMonster = run.target.settingsGroup === 'monsters';
+      const targetSettings = routeConfig?.settings?.[isMonster ? 'monsters' : 'bosses']?.[run.target.bossId] || {};
+      const fallbackSkills = isMonster
+        ? (routeConfig?.settings?.monsterSkills?.length ? [...routeConfig.settings.monsterSkills] : ['0'])
+        : skills;
       const attackPlan = {
-        fallbackSkillIds: skills,
-        useGlobal: effectiveRouteGlobalPattern(store, run.routeId, routeConfig?.settings?.useGlobalPattern),
+        fallbackSkillIds: fallbackSkills,
+        useGlobal: isMonster
+          ? routeConfig?.settings?.monsterUseGlobalPattern === true
+          : effectiveRouteGlobalPattern(store, run.routeId, routeConfig?.settings?.useGlobalPattern),
         globalPattern: effectiveGlobalPattern(
           store,
           normalizeConfig(store.read(CONFIG_KEY)).attack.globalPattern,
         ),
-        useSpecific: bossSettings.specificPatternEnabled === true,
-        specificPattern: bossSettings.specificPattern,
+        useSpecific: targetSettings.specificPatternEnabled === true,
+        specificPattern: targetSettings.specificPattern,
       };
       const activePattern = attackPlan.useSpecific
         ? attackPlan.specificPattern

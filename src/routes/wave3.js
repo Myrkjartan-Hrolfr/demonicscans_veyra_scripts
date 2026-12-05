@@ -2,6 +2,10 @@
 
 const { potionsOfType } = require('../core/potions');
 const { normalizeBossSettings, renderBossSettings } = require('./boss-settings');
+const {
+  normalizeMonsterFarmingSettings,
+  renderMonsterFarmingSettings,
+} = require('./monster-farming-settings');
 
 // Boss names identify the bosses on the page and must not be editable
 // through persisted data.
@@ -41,11 +45,52 @@ const WAVE3_BOSSES = Object.freeze({
 });
 
 const BOSS_LIST = Object.freeze(Object.values(WAVE3_BOSSES));
+const WAVE1_MONSTERS = Object.freeze([
+  ['goblin-skirmisher', 'Goblin Skirmisher'],
+  ['goblin-slinger', 'Goblin Slinger'],
+  ['hobgoblin-spearman', 'Hobgoblin Spearman'],
+  ['orc-bonecrusher', 'Orc Bonecrusher'],
+  ['orc-grunt', 'Orc Grunt'],
+].map(([id, name]) => Object.freeze({ id, name, defaultDamage: '1m' })));
+const WAVE2_MONSTERS = Object.freeze([
+  ['lizardman-flamecaster', 'Lizardman Flamecaster'],
+  ['lizardman-shadowclaw', 'Lizardman Shadowclaw'],
+  ['troll-brawler', 'Troll Brawler'],
+  ['troll-ravager', 'Troll Ravager'],
+].map(([id, name]) => Object.freeze({ id, name, defaultDamage: '1m' })));
+const WAVE3_STAGE_MONSTERS = Object.freeze([
+  ['lizardman-bloodpriest', 'Lizardman Bloodpriest'],
+  ['lizardman-dreadblade', 'Lizardman Dreadblade'],
+  ['lizardman-guardian', 'Lizardman Guardian'],
+  ['lizardman-juggernaut', 'Lizardman Juggernaut'],
+  ['lizardman-vanguard', 'Lizardman Vanguard'],
+  ['lizardman-warmage', 'Lizardman Warmage'],
+].map(([id, name]) => Object.freeze({ id, name, defaultDamage: '1m' })));
+const WAVE3_DOMAINS = Object.freeze([
+  Object.freeze({ id: 'wave1', label: 'Grakthar — Wave 1', wave: 3, bosses: Object.freeze([]), monsters: WAVE1_MONSTERS }),
+  Object.freeze({ id: 'wave2', label: 'Grakthar — Wave 2', wave: 5, bosses: Object.freeze([]), monsters: WAVE2_MONSTERS }),
+  Object.freeze({ id: 'wave3', label: 'Grakthar — Wave 3', wave: 8, bosses: BOSS_LIST, monsters: WAVE3_STAGE_MONSTERS }),
+]);
+const WAVE3_MONSTERS = Object.freeze(WAVE3_DOMAINS.flatMap((domain) => domain.monsters));
+
+function domainPath(domain) {
+  return `/active_wave.php?gate=3&wave=${domain.wave}`;
+}
+
+function domainForUrl(url) {
+  if (!/\/active_wave\.php\/?$/i.test(url.pathname) || url.searchParams.get('gate') !== '3') return null;
+  const wave = Number(url.searchParams.get('wave'));
+  return WAVE3_DOMAINS.find((domain) => domain.wave === wave) || null;
+}
 
 function normalizeSettings(value) {
   // useStaminaPotions is kept for wave_3_boss_manager.js and is derived from
   // the page's potion selection in finalizeRouteConfig.
-  return { useStaminaPotions: false, ...normalizeBossSettings(value, BOSS_LIST) };
+  return {
+    useStaminaPotions: false,
+    ...normalizeBossSettings(value, BOSS_LIST),
+    ...normalizeMonsterFarmingSettings(value, WAVE3_MONSTERS),
+  };
 }
 
 module.exports = Object.freeze({
@@ -57,13 +102,13 @@ module.exports = Object.freeze({
   maxVisitMs: 15 * 60_000,
   initialDelayMs: 30 * 60_000,
   WAVE3_BOSSES,
+  WAVE3_DOMAINS,
+  WAVE3_MONSTERS,
+  domainForUrl,
+  domainPath,
 
   matchesUrl(url) {
-    return (
-      /\/active_wave\.php\/?$/i.test(url.pathname) &&
-      url.searchParams.get('gate') === '3' &&
-      url.searchParams.get('wave') === '8'
-    );
+    return Boolean(domainForUrl(url));
   },
 
   createDefaultSettings() {
@@ -83,5 +128,9 @@ module.exports = Object.freeze({
 
   renderSettings(ctx) {
     renderBossSettings(ctx, [{ title: 'Bosses', bosses: BOSS_LIST }]);
+    renderMonsterFarmingSettings(
+      ctx,
+      WAVE3_DOMAINS.map((domain) => ({ title: domain.label, monsters: domain.monsters })),
+    );
   },
 });

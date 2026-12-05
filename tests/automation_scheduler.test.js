@@ -263,7 +263,8 @@ test('routes are recognised from URLs', () => {
   assert.equal(routeIdForUrl('/active_wave.php?gate=5&wave=18'), null);
   assert.equal(routeIdForUrl('/adventurers_guild.php?veyra_route=adventurers'), 'adventurers');
   assert.equal(routeIdForUrl('/adventurers_guild.php'), 'adventurers');
-  assert.equal(routeIdForUrl('/active_wave.php?gate=3&wave=5'), null);
+  assert.equal(routeIdForUrl('/active_wave.php?gate=3&wave=3'), 'wave3');
+  assert.equal(routeIdForUrl('/active_wave.php?gate=3&wave=5'), 'wave3');
   assert.equal(routeIdForUrl('/game_dash.php'), null);
 });
 
