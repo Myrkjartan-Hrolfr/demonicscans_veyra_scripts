@@ -12,22 +12,28 @@ const ATTACK_GROUPS = Object.freeze([GROUP_STANDARD, GROUP_CLASS]);
 const COST_NUMBER = '(\\d{1,3}(?:[.,\\s]\\d{3})+|\\d+)';
 
 function getAttackCosts(button) {
-  const text = [
-    button?.dataset?.skillName || '',
+  const visibleText = [
     button?.textContent || '',
     button?.querySelector?.('.skill-cost')?.textContent || '',
   ].join(' ');
-
-  const staminaMatch = text.match(new RegExp(`${COST_NUMBER}\\s*(?:stam|stamina)\\b`, 'i'));
-  const manaMatch = text.match(new RegExp(`${COST_NUMBER}\\s*(?:mp|mana)\\b`, 'i'));
-  let stamina = staminaMatch ? parseInteger(staminaMatch[1]) : null;
+  const metadataText = button?.dataset?.skillName || '';
+  const visibleStamina = visibleText.match(new RegExp(`${COST_NUMBER}\\s*(?:stam|stamina)\\b`, 'i'));
+  const visibleEnding = String(button?.textContent || '').match(new RegExp(`\\(${COST_NUMBER}\\)\\s*$`));
+  const metadataStamina = metadataText.match(new RegExp(`${COST_NUMBER}\\s*(?:stam|stamina)\\b`, 'i'));
+  const manaMatch = `${visibleText} ${metadataText}`.match(new RegExp(`${COST_NUMBER}\\s*(?:mp|mana)\\b`, 'i'));
+  let stamina = visibleStamina
+    ? parseInteger(visibleStamina[1])
+    : visibleEnding
+      ? parseInteger(visibleEnding[1])
+      : metadataStamina
+        ? parseInteger(metadataStamina[1])
+        : null;
   const mana = manaMatch ? parseInteger(manaMatch[1]) : 0;
 
   // Standard attack buttons often carry the real stamina cost only in their
   // text, e.g. "Power Slash (10)".
   if (!Number.isFinite(stamina) || stamina <= 1) {
-    const ending = String(button?.textContent || '').match(new RegExp(`\\(${COST_NUMBER}\\)\\s*$`));
-    const visibleCost = ending ? parseInteger(ending[1]) : null;
+    const visibleCost = visibleEnding ? parseInteger(visibleEnding[1]) : null;
     const dataCost = parseInteger(button?.dataset?.stamCost);
     stamina = Number.isFinite(visibleCost) ? visibleCost : (dataCost ?? 0);
   }

@@ -278,6 +278,13 @@ test('attack discovery reads names, groups and costs from buttons', () => {
   assert.equal(attackFromButton(null).name, 'Unnamed Attack');
 });
 
+test('visible Asterion stamina costs override stale base costs in skill metadata', () => {
+  const ultimate = attackButton('-3', 'Ultimate Slash (250)', {
+    skillName: 'Ultimate Slash (100 STAMINA)',
+  });
+  assert.deepEqual(getAttackCosts(ultimate), { stamina: 250, mana: 0 });
+});
+
 test('attack slots keep valid choices, fill missing ones and sort expensive to cheap', () => {
   const costs = [1, 10, 50];
   const attacks = ['0|Slash', '-1|Power', '-2|Heroic'].map((key, index) => ({
