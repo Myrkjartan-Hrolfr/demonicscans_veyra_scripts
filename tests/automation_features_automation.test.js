@@ -655,6 +655,10 @@ test('DOM readers parse auto-summon and monster cards', () => {
   ]);
   assert.equal(dom.hasBossList(doc), true);
   assert.equal(dom.battleMonsterId(new URL('https://demonicscans.org/battle.php?id=5'), fakeDoc()), '5');
+  const deadCard = el({ children: { '.card-sub': el({ text: 'HP 0 / 100,000,000' }) } });
+  assert.equal(dom.isDeadBattle(fakeDoc({ selectors: { '.battle-card.monster-card': deadCard } })), true);
+  const liveCard = el({ children: { '.card-sub': el({ text: 'HP 93,680,255 / 100,000,000' }) } });
+  assert.equal(dom.isDeadBattle(fakeDoc({ selectors: { '.battle-card.monster-card': liveCard } })), false);
 });
 
 test('DOM readers recognize the Olympus phase-duel link and Ascended PvE form', () => {

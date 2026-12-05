@@ -107,6 +107,23 @@ function readPlayerDamage(doc) {
   return parseGameNumber(doc?.querySelector?.(SELECTORS.playerDamage)?.textContent);
 }
 
+function isDeadBattle(doc) {
+  const card = doc?.querySelector?.('.battle-card.monster-card') || null;
+  if (!card) return false;
+  const hpSources = [
+    card.querySelector?.('#hpText'),
+    card.querySelector?.('.hp-text'),
+    card.querySelector?.('.card-sub'),
+  ];
+  for (const source of hpSources) {
+    const hp = parseFraction(source?.textContent);
+    if (hp?.current === 0) return true;
+  }
+  if (card.querySelector?.('.monster_image.grayscale, .monster-img.grayscale')) return true;
+  const cardText = String(card.textContent || '').replace(/\s+/g, ' ').toLowerCase();
+  return /\bmonster (?:is )?(?:dead|defeated)\b|\bbattle (?:has )?ended\b/.test(cardText);
+}
+
 function readPhaseThreeDamage(doc) {
   const values = [];
   for (const chip of doc?.querySelectorAll?.(SELECTORS.phaseDamageChip) || []) {
@@ -193,6 +210,7 @@ module.exports = {
   readPhaseThreeDamage,
   readPlayerDamage,
   readPlayerHealth,
+  isDeadBattle,
   readSummons,
   setCookie,
 };

@@ -618,6 +618,13 @@ function createBossWorker({
       return;
     }
 
+    if (dom.isDeadBattle(doc)) {
+      const completed = saveRun(logic.completeTarget(run, t));
+      log(`${run.target.name} is already defeated; returning to the hub for the next target.`);
+      returnToHub(completed);
+      return;
+    }
+
     const phaseDuel = dom.findPhaseDuelControl(doc, win.location.origin);
     const ascended = dom.isAscendedBattle(doc);
     if (run.target.phased && phaseDuel) {
