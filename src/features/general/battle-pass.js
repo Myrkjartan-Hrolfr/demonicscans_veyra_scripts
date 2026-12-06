@@ -174,9 +174,9 @@ function addQuestForecast(doc) {
     box.appendChild(strong);
     return box;
   };
-  panel.appendChild(stat('Daily Quests bis zum Ende übrig', String(forecast.questsRemaining)));
-  panel.appendChild(stat('Daily Quests für alle Rewards nötig', String(forecast.questsNeeded)));
-  panel.appendChild(stat('Noch fehlende Battle-Pass-Punkte', forecast.pointsMissing.toLocaleString('de-DE')));
+  panel.appendChild(stat('Daily Quests remaining until season end', String(forecast.questsRemaining)));
+  panel.appendChild(stat('Daily Quests needed for all rewards', String(forecast.questsNeeded)));
+  panel.appendChild(stat('Battle Pass points still needed', forecast.pointsMissing.toLocaleString('en-US')));
   progressCard.appendChild(panel);
 }
 
@@ -213,6 +213,12 @@ function addTrackNavigator(doc) {
   row.appendChild(button('−10', -10, true)); row.appendChild(button('−1', -1));
   row.appendChild(range); row.appendChild(label);
   row.appendChild(button('+1', 1)); row.appendChild(button('+10', 10, true));
+  const currentButton = doc.createElement('button');
+  currentButton.type = 'button';
+  currentButton.textContent = 'Current Level';
+  currentButton.title = `Jump to current level (${reached})`;
+  currentButton.addEventListener('click', () => jump(reached));
+  row.appendChild(currentButton);
   range.addEventListener('input', () => jump(range.value));
   nav.appendChild(row);
   trackCards[0].parentElement.insertBefore(nav, trackCards[0]);
