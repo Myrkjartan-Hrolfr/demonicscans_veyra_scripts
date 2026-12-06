@@ -63,6 +63,7 @@ test('general features keep veyra-hud keys and defaults', () => {
   assert.equal(defaults['ui-improvements:useBetterAttackButtons'], true);
   assert.equal(defaults['ui-improvements:useAsterion'], false);
   assert.equal(defaults['ui-improvements:asterionValue'], 1.5);
+  assert.equal(defaults['ui-improvements:improveBattlePassOverview'], true);
   assert.equal(defaults['ui-improvements:scrollToCurrentLevel'], true);
   assert.equal(defaults['ui-improvements:syncBattlePassScrollbars'], true);
   assert.equal(defaults['ui-improvements:enableGuildMemberListSorting'], true);
@@ -236,6 +237,18 @@ test('battle pass finds the highest reached level', () => {
   assert.equal(battlePass.highestReachedLevel([['Reached']]), null);
   assert.equal(battlePass.centeredScrollLeft(1000, 100, 400), 850);
   assert.equal(battlePass.centeredScrollLeft(50, 100, 400), 0);
+  assert.equal(battlePass.parseRemainingSeconds('18d 7h 11m'), 1_581_060);
+  assert.deepEqual(
+    battlePass.dailyQuestForecast({
+      totalPoints: 1725,
+      totalLevels: 40,
+      pointsPerLevel: 100,
+      questPoints: [75, 75],
+      completedQuests: 2,
+      remainingSeconds: 18 * 86_400 + 7 * 3_600,
+    }),
+    { questsRemaining: 36, questsNeeded: 31, pointsMissing: 2275, pointsPerQuest: 75 },
+  );
 });
 
 test('guild members sort by role, numbers, dates and text', () => {
