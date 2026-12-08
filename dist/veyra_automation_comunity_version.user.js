@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.11.26
+// @version      0.11.27
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -21300,13 +21300,14 @@
       #${ROOT_ID} .sam-body { min-width: 0; }
       #${ROOT_ID} .sam-title { font-size: 13px; font-weight: 800; overflow-wrap: anywhere; }
       #${ROOT_ID} .sam-meta { color: #93a2c3; font-size: 10px; margin-top: 2px; }
-      #${ROOT_ID} .sam-action { align-items: center; background: rgba(0,0,0,.18); border-radius: 9px; display: grid; gap: 6px; grid-template-columns: minmax(0,1fr) auto auto; margin-top: 7px; padding: 6px; }
-      #${ROOT_ID} .sam-value { font-size: 12px; font-weight: 800; }
+      #${ROOT_ID} .sam-action { align-items: center; background: rgba(0,0,0,.18); border-radius: 9px; display: grid; gap: 4px 7px; grid-template-columns: minmax(0,1fr) auto; margin-top: 7px; padding: 6px; }
+      #${ROOT_ID} .sam-value { font-size: 12px; font-weight: 800; white-space: nowrap; }
       #${ROOT_ID} .sam-level-control { align-items: center; display: flex; gap: 5px; min-width: 0; }
       #${ROOT_ID} .sam-level-input { background: #0b1020; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; color: #fff; font: inherit; font-weight: 800; height: 30px; padding: 3px 5px; text-align: center; width: 60px; }
-      #${ROOT_ID} .sam-resource { color: #bdc9e7; font-size: 10px; text-align: right; white-space: nowrap; }
+      #${ROOT_ID} .sam-resource { color: #bdc9e7; font-size: 10px; grid-column: 1; grid-row: 2; overflow-wrap: anywhere; text-align: left; }
       #${ROOT_ID} .sam-plus { align-items: center; background: #4d3a90; border: 1px solid #8569db; border-radius: 8px; color: #fff; cursor: pointer; display: inline-flex; font-size: 18px; font-weight: 900; height: 30px; justify-content: center; padding: 0; width: 32px; }
       #${ROOT_ID} .sam-plus.sam-star { background: #806020; border-color: #c99b3d; }
+      #${ROOT_ID} .sam-action > .sam-plus { grid-column: 2; grid-row: 1 / span 2; }
       #${ROOT_ID} .sam-plus:disabled { cursor: not-allowed; opacity: .38; }
       #${ROOT_ID}[aria-busy="true"] button { pointer-events: none; opacity: .45; }
       #${ROOT_ID} .sam-empty { color: #93a2c3; font-size: 12px; padding: 10px 2px; }
@@ -21316,8 +21317,6 @@
         #${ROOT_ID} .sam-card { grid-template-columns: 50px minmax(0,1fr); padding: 8px; }
         #${ROOT_ID} .sam-art { height: 50px; width: 50px; }
         #${ROOT_ID} .sam-action { grid-template-columns: minmax(0,1fr) auto; }
-        #${ROOT_ID} .sam-resource { grid-column: 1 / -1; grid-row: 2; text-align: left; }
-        #${ROOT_ID} .sam-plus { grid-column: 2; grid-row: 1 / span 2; }
       }
     `;
 
