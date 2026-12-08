@@ -55,6 +55,28 @@ test('normal Star Up selects only level-1 sacrifices in stable inventory order',
   });
 });
 
+test('target star plan totals all sacrifices up to the selected star', () => {
+  const state = manager.parsePageState(pageDocument(SOURCE));
+  assert.deepEqual(manager.starTargetPlan(state.normal[0], 4), {
+    target: 4,
+    totalSacrifices: 14,
+    available: 2,
+    canSubmit: false,
+  });
+  assert.deepEqual(manager.starTargetPlan(state.elite[0], 4), {
+    target: 4,
+    totalSacrifices: 8,
+    available: 9,
+    canSubmit: true,
+  });
+  assert.deepEqual(manager.starTargetPlan(state.elite[0], 5), {
+    target: 5,
+    totalSacrifices: 24,
+    available: 9,
+    canSubmit: false,
+  });
+});
+
 test('Level Up spends exactly one scroll on the selected Shadow', () => {
   const [unit] = manager.parsePageState(pageDocument(SOURCE)).elite;
   assert.deepEqual(manager.actionPayload(unit, 'level'), {

@@ -5,6 +5,7 @@ const { injectStyle, textOf } = require('./dom');
 const ROOT_ID = 'veyra-shadow-army-manager';
 const STYLE_ID = `${ROOT_ID}-style`;
 const JOB_KEY = 'veyra:shadowArmy:levelJob';
+const STAR_JOB_KEY = 'veyra:shadowArmy:starJob';
 
 const CSS = `
   #${ROOT_ID} { background: linear-gradient(180deg, rgba(19,25,43,.98), rgba(10,14,24,.98)); border: 1px solid rgba(139,92,246,.28); border-radius: 24px; box-shadow: 0 18px 48px rgba(0,0,0,.38); color: #eef4ff; margin-bottom: 22px; padding: 20px; }
@@ -168,6 +169,23 @@ function normalStarPlan(unit) {
   };
 }
 
+function starTargetPlan(unit, targetStars) {
+  const current = Math.max(0, integer(unit?.stars));
+  const target = Math.min(30, Math.max(current + 1, integer(targetStars, current + 1)));
+  const steps = target - current;
+  const firstCost = Math.max(0, integer(unit?.copiesNeeded));
+  const totalSacrifices = firstCost > 0 ? firstCost * (2 ** steps - 1) : 0;
+  const available = unit?.type === 'special'
+    ? Math.max(0, integer(unit?.extraCopies))
+    : normalStarPlan(unit).available;
+  return {
+    target,
+    totalSacrifices,
+    available,
+    canSubmit: firstCost > 0 && totalSacrifices <= available,
+  };
+}
+
 function parsePageState(doc) {
   const specialData = inlineValue(doc, 'specialUnits', parseJsonAssignment, {});
   const normalData = inlineValue(doc, 'normalUnits', parseJsonAssignment, {});
@@ -251,6 +269,7 @@ module.exports = Object.freeze({
   actionPayload,
   fillAndSubmit,
   normalStarPlan,
+  starTargetPlan,
   levelTargetPlan,
   stateUnit,
   parseJsonAssignment,
@@ -315,6 +334,9 @@ module.exports = Object.freeze({
     const clearJob = () => {
       try { win.sessionStorage?.removeItem?.(JOB_KEY); } catch {}
     };
+    const clearStarJob = () => {
+      try { win.sessionStorage?.removeItem?.(STAR_JOB_KEY); } catch {}
+    };
     const nativeLevelStep = (job, current, currentState) => {
       const currentScroll = current.type === 'special' ? currentState.specialScroll : currentState.normalScroll;
       const nextJob = {
@@ -347,16 +369,55 @@ module.exports = Object.freeze({
       root.setAttribute('aria-busy', 'false');
     };
 
-    const submit = (unit, kind, quantity = 1, targetLevel = null) => {
+    const nativeStarStep = (job, current) => {
+      const stepPlan = current.type === 'normal' ? normalStarPlan(current) : {
+        needed: current.copiesNeeded,
+        canSubmit: current.canStarUp && current.copiesNeeded > 0 && current.extraCopies >= current.copiesNeeded,
+      };
+      if (!stepPlan.canSubmit) {
+        clearStarJob();
+        root.setAttribute('aria-busy', 'false');
+        status.textContent = `${current.title}: starring stopped because ${stepPlan.needed} sacrifices are needed for the next star.`;
+        return;
+      }
+      const nextJob = {
+        ...job,
+        sacrificed: integer(job.sacrificed) + stepPlan.needed,
+        previousStars: current.stars,
+      };
+      try {
+        win.sessionStorage?.setItem?.(STAR_JOB_KEY, JSON.stringify(nextJob));
+      } catch {
+        status.textContent = 'The starring job could not be saved. No Shadow was sacrificed.';
+        root.setAttribute('aria-busy', 'false');
+        return;
+      }
+      status.textContent = `Starring ${current.title} from ${current.stars} to ${current.stars + 1} (${nextJob.sacrificed} of ${job.totalSacrifices} sacrifices) …`;
+      form.setAttribute('action', `${win.location.pathname}${win.location.search}`);
+      if (!fillAndSubmit(form, actionPayload(current, 'star'))) {
+        clearStarJob();
+        root.setAttribute('aria-busy', 'false');
+        status.textContent = 'The game action form is incomplete. No Shadow was sacrificed.';
+      }
+    };
+
+    const finishStarJob = (job, current, reason) => {
+      clearStarJob();
+      status.textContent = `${current.title}: reached ${current.stars} stars (${job.startStars} → ${current.stars}) using ${integer(job.sacrificed)} sacrifice${integer(job.sacrificed) === 1 ? '' : 's'}. ${reason}`;
+      root.setAttribute('aria-busy', 'false');
+    };
+
+    const submit = (unit, kind, quantity = 1, targetLevel = null, targetStars = null) => {
       const scroll = unit.type === 'special' ? state.specialScroll : state.normalScroll;
       const plan = normalStarPlan(unit);
+      const targetPlan = kind === 'star' ? starTargetPlan(unit, targetStars) : null;
       let prompt = '';
       if (kind === 'level') {
         prompt = `Train ${unit.title} toward level ${targetLevel}, using and checking one ${scroll.name} at a time? (${scroll.count} available)`;
       } else if (unit.type === 'special') {
-        prompt = `Star up ${unit.title} using ${unit.copiesNeeded} extra copies?`;
+        prompt = `Raise ${unit.title} from ${unit.stars} to ${targetPlan.target} stars by sacrificing ${targetPlan.totalSacrifices} extra copies?`;
       } else {
-        prompt = `Star up ${unit.title} by sacrificing ${plan.needed} level-1 normal Shadows?`;
+        prompt = `Raise ${unit.title} from ${unit.stars} to ${targetPlan.target} stars by sacrificing ${targetPlan.totalSacrifices} level-1 Shadows?`;
       }
       if (!win.confirm?.(prompt)) return;
       root.setAttribute('aria-busy', 'true');
@@ -371,10 +432,20 @@ module.exports = Object.freeze({
         }
         return;
       }
-      status.textContent = `Starring up ${unit.title} …`;
-      if (!fillAndSubmit(form, actionPayload(unit, kind, quantity))) {
+      const starJob = {
+        unitType: unit.type,
+        unitId: unit.id,
+        startStars: unit.stars,
+        targetStars: targetPlan.target,
+        totalSacrifices: targetPlan.totalSacrifices,
+        sacrificed: 0,
+      };
+      try {
+        nativeStarStep(starJob, unit);
+      } catch (error) {
+        clearStarJob();
         root.setAttribute('aria-busy', 'false');
-        status.textContent = 'The game action form is incomplete. Nothing was submitted.';
+        status.textContent = `Starring could not start: ${error.message || 'Unknown error'}`;
       }
     };
 
@@ -431,8 +502,34 @@ module.exports = Object.freeze({
         control.appendChild(input);
         refresh();
       } else {
-        button.addEventListener('click', () => submit(unit, kind));
-        row.append(element(doc, 'span', 'sam-value', value), element(doc, 'span', 'sam-resource', resource), button);
+        const control = element(doc, 'span', 'sam-level-control');
+        control.appendChild(element(doc, 'span', 'sam-value', value));
+        const input = element(doc, 'input', 'sam-level-input');
+        input.type = 'number';
+        input.min = String(unit.stars + 1);
+        input.max = '30';
+        input.step = '1';
+        input.value = String(unit.stars + 1);
+        input.setAttribute('aria-label', `Target stars for ${unit.title}`);
+        const resourceNode = element(doc, 'span', 'sam-resource');
+        const refresh = () => {
+          const targetPlan = starTargetPlan(unit, input.value);
+          input.value = String(targetPlan.target);
+          button.disabled = !targetPlan.canSubmit;
+          resourceNode.textContent = `Total sacrifices: ${targetPlan.totalSacrifices} · Available: ${targetPlan.available}`;
+          button.title = targetPlan.canSubmit
+            ? `Raise this Shadow to ${targetPlan.target} stars`
+            : `${targetPlan.totalSacrifices} sacrifices required, ${targetPlan.available} available`;
+        };
+        input.addEventListener('input', refresh);
+        input.addEventListener('change', refresh);
+        button.addEventListener('click', () => {
+          const targetPlan = starTargetPlan(unit, input.value);
+          if (targetPlan.canSubmit) submit(unit, kind, 1, null, targetPlan.target);
+        });
+        row.append(control, resourceNode, button);
+        control.appendChild(input);
+        refresh();
       }
       return row;
     };
@@ -500,6 +597,24 @@ module.exports = Object.freeze({
           root.setAttribute('aria-busy', 'true');
           win.setTimeout(() => nativeLevelStep(pendingJob, current, state), 350);
         }
+      }
+    }
+
+
+    let pendingStarJob = null;
+    try { pendingStarJob = JSON.parse(win.sessionStorage?.getItem?.(STAR_JOB_KEY) || 'null'); } catch {}
+    if (pendingStarJob?.unitId && pendingStarJob?.unitType) {
+      const current = stateUnit(state, { id: integer(pendingStarJob.unitId), type: pendingStarJob.unitType });
+      if (!current) {
+        clearStarJob();
+        status.textContent = 'Starring stopped: the selected Shadow could not be found after reloading.';
+      } else if (current.stars === integer(pendingStarJob.previousStars)) {
+        finishStarJob(pendingStarJob, current, 'The game did not confirm the previous star.');
+      } else if (current.stars >= integer(pendingStarJob.targetStars)) {
+        finishStarJob(pendingStarJob, current, 'Target stars reached.');
+      } else {
+        root.setAttribute('aria-busy', 'true');
+        win.setTimeout(() => nativeStarStep(pendingStarJob, current), 350);
       }
     }
   },
