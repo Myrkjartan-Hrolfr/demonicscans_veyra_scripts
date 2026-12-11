@@ -147,7 +147,12 @@ function stubController(initial = {}) {
     setPotions: (potions) => calls.push(['potions', potions]),
     start: () => {
       calls.push(['start']);
-      state = { ...state, running: true, finished: false };
+      state = initial.finishOnStart
+        ? { ...state, running: false, finished: true, reason: 'target' }
+        : { ...state, running: true, finished: false };
+      if (initial.finishOnStart) {
+        for (const callback of [...listeners]) callback(state);
+      }
     },
     stop: () => {
       calls.push(['stop']);
@@ -343,8 +348,8 @@ test('Wave 3 bosses are matched by exact name, ordinary monsters never', () => {
   assert.equal(matches[0].damageValue, 3e9);
   assert.equal(
     logic.needsWork(matches[0]),
-    true,
-    'Wave 3 must be checked on the battle page because hub damage does not separate its phases',
+    false,
+    'The Phase 1 card already exceeds its independent Phase 1 target',
   );
 });
 
@@ -409,17 +414,26 @@ test('Wave 3 Phase 2 boss names map back to their configured Phase 1 bosses', ()
   });
   assert.deepEqual(matches.map((match) => match.bossId), phaseTwoNames.map(([bossId]) => bossId));
   assert.equal(matches.every((match) => match.continuousPhases === true), true);
+  assert.equal(matches.every((match) => match.wavePhase === 2), true);
+  assert.equal(matches.every((match) => match.damageValue === 0), true);
 });
 
-test('Wave 3 is not skipped when Phase 1 overshoot hides incomplete Phase 2 damage', () => {
+test('Wave 3 evaluates Phase 1 and Phase 2 damage independently', () => {
   assert.equal(logic.needsWork({
     joined: true,
     continuousPhases: true,
-    userDamage: 9_048_046_366,
-    damageValue: 5e9,
-    phase1DamageValue: 3e9,
-    phase2DamageValue: 2e9,
+    wavePhase: 1,
+    userDamage: 387_408_083,
+    damageValue: 50e6,
+  }), false);
+  assert.equal(logic.needsWork({
+    joined: true,
+    continuousPhases: true,
+    wavePhase: 2,
+    userDamage: 1e9,
+    damageValue: 3e9,
   }), true);
+  assert.equal(logic.needsWork({ joined: false, damageValue: 0 }), false);
 });
 
 test('damage target checks: unjoined or unknown damage always needs a fight', () => {
@@ -486,7 +500,7 @@ test('phased Olympus gods keep Phase 1 and Phase 3 separate but use their sum on
   });
 });
 
-test('Wave 3 bosses use two continuous damage phases without a duel', () => {
+test('Wave 3 bosses use independent damage targets for their two monster forms', () => {
   const config = createDefaultConfig();
   config.routes.wave3.settings.bosses.skarn.enabled = true;
   config.routes.wave3.settings.bosses.skarn.damage = '3b';
@@ -496,10 +510,8 @@ test('Wave 3 bosses use two continuous damage phases without a duel', () => {
   assert.equal(skarn.continuousPhases, true);
   assert.equal(skarn.phase1DamageValue, 3e9);
   assert.equal(skarn.phase2DamageValue, 2e9);
-  assert.deepEqual(logic.battleDamageTarget(skarn, false), { phase: 1, damage: '3b', damageValue: 3e9 });
-  assert.deepEqual(logic.battleDamageTarget(skarn, true), { phase: 2, damage: '5b', damageValue: 5e9 });
-  const actual = logic.withActualPhaseOneDamage(skarn, 3_250_000_000);
-  assert.deepEqual(logic.battleDamageTarget(actual, true), { phase: 2, damage: '5.25b', damageValue: 5.25e9 });
+  assert.deepEqual(logic.battleDamageTarget({ ...skarn, wavePhase: 1 }), { phase: 1, damage: '3b', damageValue: 3e9 });
+  assert.deepEqual(logic.battleDamageTarget({ ...skarn, wavePhase: 2 }), { phase: 2, damage: '2b', damageValue: 2e9 });
 });
 
 test('Olympus duel logic prefers affordable Power Slash and falls back to Slash', () => {
@@ -939,8 +951,9 @@ function continuousWave3BattleRun(env, { monsterId = '557845671' } = {}) {
       bossId: 'skarn',
       name: 'General Skarn the Radiant Bastion',
       continuousPhases: true,
-      damage: '5b',
-      damageValue: 5e9,
+      wavePhase: 1,
+      damage: '3b',
+      damageValue: 3e9,
       phase1Damage: '3b',
       phase1DamageValue: 3e9,
       phase2Damage: '2b',
@@ -1002,7 +1015,7 @@ test('the battle page drives Monster Auto Battle and returns to the domain hub',
   assert.equal(run.target, null);
 });
 
-test('Wave 3 reloads after Phase 1 and starts Phase 2 only on the active gold form', async () => {
+test('Wave 3 returns to the hub as soon as the current monster form reaches its target', async () => {
   const env = createEnv({ routeId: 'wave3' });
   continuousWave3BattleRun(env);
   env.controller = stubController();
@@ -1016,25 +1029,34 @@ test('Wave 3 reloads after Phase 1 and starts Phase 2 only on the active gold fo
   assert.equal(env.controller.calls[0][1], 3e9);
 
   env.controller.emit({ running: false, finished: true, reason: 'target', yourDamage: 3.1e9 });
-  assert.deepEqual(page.win.replaced, [href]);
-  assert.equal(env.run().target.phase1Complete, true);
-  assert.equal(env.run().target.phase1ActualDamageValue, 3.1e9);
-
-  page = env.page(href, fakeDoc({
-    selectors: {
-      [dom.SELECTORS.activeDamagePhase]: el(),
-      [dom.SELECTORS.monsterImage]: el({ attrs: { src: '/images/monsters/Skarn-The-Molten-General.webp' } }),
-      [dom.SELECTORS.playerDamage]: el({ text: '3,100,000,000' }),
-      [dom.SELECTORS.phaseDamageChip]: [el({ text: 'Phase DMG: 0' })],
-    },
-  }));
-  page.worker.tick();
-  await flush();
-  assert.deepEqual(env.controller.calls.filter((call) => call[0] === 'target'), [
-    ['target', 3e9],
-    ['target', 5.1e9],
+  assert.deepEqual(page.win.replaced, [
+    'https://demonicscans.org/active_wave.php?gate=3&wave=8&veyra_visit=v1',
   ]);
-  assert.equal(env.status('wave3').state, 'busy');
+  assert.deepEqual(env.run().processed, ['557845671']);
+  assert.equal(env.run().target, null);
+});
+
+test('an already-reached battle target is completed once without restoring the stale run', async () => {
+  const env = createEnv({ routeId: 'wave3' });
+  continuousWave3BattleRun(env);
+  env.controller = stubController({ finishOnStart: true, yourDamage: 3.1e9 });
+  const { win, worker } = env.page(
+    'https://demonicscans.org/battle.php?id=557845671&veyra_visit=v1',
+    fakeDoc(),
+  );
+
+  worker.tick();
+  await flush();
+
+  assert.deepEqual(win.replaced, [
+    'https://demonicscans.org/active_wave.php?gate=3&wave=8&veyra_visit=v1',
+  ]);
+  assert.deepEqual(env.run().processed, ['557845671']);
+  assert.equal(env.run().target, null);
+
+  worker.tick();
+  await flush();
+  assert.equal(env.controller.calls.filter((call) => call[0] === 'start').length, 1);
 });
 
 test('a zero-HP boss battle uses the selected healing potion before Monster Auto Battle', async () => {

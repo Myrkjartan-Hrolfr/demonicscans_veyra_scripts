@@ -637,14 +637,6 @@ function createBossWorker({
       // Subtract the live "Phase DMG" value so the stored Phase 1 base never
       // grows with every Phase 3 attack.
       run = captureActualPhaseOneDamage(run, t, true);
-    } else if (run.target.continuousPhases && ascended) {
-      run = captureActualPhaseOneDamage(run, t, true);
-    }
-    if (run.target.continuousPhases && run.target.phase1Complete && !ascended) {
-      saveRun(logic.completeTarget(run, t));
-      log(`${run.target.name} did not enter Phase 2 after Phase 1; returning to the hub.`);
-      returnToHub(run);
-      return;
     }
     if (phaseDuel && run.target.phased) {
       if (phaseDuel.activeId !== run.target.monsterId) {
@@ -897,10 +889,16 @@ function createBossWorker({
         return;
       }
       controller.setPotions(potions);
+      // engine.start() may synchronously report an already-reached target.
+      // Persist the cleared action first so that the completion callback is
+      // never overwritten with this older battle run afterwards.
+      saveRun(logic.clearAction(run));
       controller.start();
       log(
         `Monster Auto Battle started against ${run.target.name} with a ${damageTarget.damage} Phase ${damageTarget.phase} target.`,
       );
+      checkFight();
+      return;
     }
     saveRun(logic.clearAction(run));
     checkFight();
@@ -931,22 +929,6 @@ function createBossWorker({
     detachFight();
     const label = logic.routeLabel(run.routeId);
     const decision = logic.decideAfterFight(state.reason);
-    if (
-      decision === 'complete' &&
-      state.reason === 'target' &&
-      run.target.continuousPhases === true &&
-      fight.damageTarget.phase === 1
-    ) {
-      const actualDamage = Number(state.yourDamage) || dom.readPlayerDamage(doc);
-      const target = {
-        ...logic.withActualPhaseOneDamage(run.target, actualDamage),
-        phase1Complete: true,
-      };
-      saveRun(logic.clearAction({ ...run, target }));
-      log(`${run.target.name} reached its Phase 1 target; reloading to enter Phase 2.`);
-      reloadPage();
-      return;
-    }
     if (decision === 'complete') {
       saveRun(logic.completeTarget(run, t));
       log(

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.11.29
+// @version      0.11.31
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -2528,16 +2528,13 @@
 
     function battleDamageTarget(target, ascended = false) {
       if (target?.continuousPhases === true) {
-        const phaseOneActual = Number(target?.phase1ActualDamageValue);
-        const phaseOneBase = Number.isFinite(phaseOneActual) && phaseOneActual > 0
-          ? phaseOneActual
+        const phase = target.wavePhase === 2 ? 2 : 1;
+        const damageValue = phase === 2
+          ? Number(target?.phase2DamageValue || 0)
           : Number(target?.phase1DamageValue);
-        const damageValue = ascended
-          ? phaseOneBase + Number(target?.phase2DamageValue || 0)
-          : phaseOneBase;
         return {
-          phase: ascended ? 2 : 1,
-          damage: ascended ? formatGameNumber(damageValue) : String(target.phase1Damage),
+          phase,
+          damage: phase === 2 ? String(target.phase2Damage) : String(target.phase1Damage),
           damageValue,
         };
       }
@@ -2561,13 +2558,11 @@
       const actual = Number(actualDamage);
       if (
         !target ||
-        (target.phased !== true && target.continuousPhases !== true) ||
+        target.phased !== true ||
         !Number.isFinite(actual) ||
         actual <= 0
       ) return target;
-      const additional = target.continuousPhases === true
-        ? Math.max(0, Number(target.phase2DamageValue) || 0)
-        : Math.max(0, Number(target.phase3DamageValue) || 0);
+      const additional = Math.max(0, Number(target.phase3DamageValue) || 0);
       const damageValue = actual + additional;
       return {
         ...target,
@@ -2718,8 +2713,19 @@
             (Number.isFinite(right.expire) ? right.expire : Infinity),
         );
         for (const card of sorted) {
+          const normalizedCardName = normalizeBossName(card.name);
+          const wavePhase = boss.continuousPhases === true && (boss.aliases || [])
+            .map(normalizeBossName)
+            .includes(normalizedCardName)
+            ? 2
+            : 1;
+          const phaseDamage = wavePhase === 2 ? boss.phase2Damage : boss.phase1Damage;
+          const phaseDamageValue = wavePhase === 2 ? boss.phase2DamageValue : boss.phase1DamageValue;
           push({
             ...base,
+            wavePhase,
+            damage: boss.continuousPhases === true ? phaseDamage : base.damage,
+            damageValue: boss.continuousPhases === true ? phaseDamageValue : base.damageValue,
             monsterId: String(card.monsterId),
             joined: card.joined,
             userDamage: card.userDamage,
@@ -2731,6 +2737,9 @@
         if (sorted.length === 0 && summon?.alive && summon.monsterId) {
           push({
             ...base,
+            wavePhase: boss.continuousPhases === true ? 1 : undefined,
+            damage: boss.continuousPhases === true ? boss.phase1Damage : base.damage,
+            damageValue: boss.continuousPhases === true ? boss.phase1DamageValue : base.damageValue,
             monsterId: String(summon.monsterId),
             joined: null,
             userDamage: null,
@@ -2747,12 +2756,8 @@
 
     function needsWork(match) {
       if (!match) return false;
+      if (!Number.isFinite(match.damageValue) || match.damageValue <= 0) return false;
       if (match.joined === false) return true;
-      // The Wave 3 hub exposes only total damage across both continuous phases.
-      // A large Phase 1 overshoot can therefore exceed the combined configured
-      // target while Phase 2 is still below its own target. Open each live Wave 3
-      // boss once per run and let the battle page's Phase DMG decide accurately.
-      if (match.continuousPhases === true) return true;
       return !reachedTarget(match.userDamage, match.damageValue);
     }
 
@@ -2906,6 +2911,7 @@
       if (!monsterId || !Number.isFinite(damageValue) || damageValue <= 0) return null;
       const phased = value.phased === true;
       const continuousPhases = value.continuousPhases === true;
+      const wavePhase = continuousPhases && value.wavePhase === 2 ? 2 : 1;
       const phase1DamageValue = Number(value.phase1DamageValue);
       const normalizedPhase1 = Number.isFinite(phase1DamageValue) && phase1DamageValue > 0
         ? phase1DamageValue
@@ -2921,14 +2927,14 @@
       const combinedValue = phased
         ? normalizedPhase1 + normalizedPhase3
         : continuousPhases
-          ? normalizedPhase1 + normalizedPhase2
+          ? (wavePhase === 2 ? normalizedPhase2 : normalizedPhase1)
           : damageValue;
       const actualPhase1 = Number(value.phase1ActualDamageValue);
-      const normalizedActualPhase1 = (phased || continuousPhases) && Number.isFinite(actualPhase1) && actualPhase1 > 0
+      const normalizedActualPhase1 = phased && Number.isFinite(actualPhase1) && actualPhase1 > 0
         ? actualPhase1
         : null;
       const effectiveCombinedValue = normalizedActualPhase1 !== null
-        ? normalizedActualPhase1 + (continuousPhases ? normalizedPhase2 : normalizedPhase3)
+        ? normalizedActualPhase1 + normalizedPhase3
         : combinedValue;
       return {
         monsterId,
@@ -2938,6 +2944,7 @@
         domainId: String(value.domainId || ''),
         phased,
         continuousPhases,
+        wavePhase,
         damage: formatGameNumber(effectiveCombinedValue),
         damageValue: effectiveCombinedValue,
         phase1Damage: String(value.phase1Damage || value.damage || formatGameNumber(normalizedPhase1)),
@@ -2947,7 +2954,6 @@
         phase3Damage: String(value.phase3Damage ?? '0'),
         phase3DamageValue: normalizedPhase3,
         phase1ActualDamageValue: normalizedActualPhase1,
-        phase1Complete: continuousPhases && value.phase1Complete === true,
       };
     }
 
@@ -3849,14 +3855,6 @@
           // Subtract the live "Phase DMG" value so the stored Phase 1 base never
           // grows with every Phase 3 attack.
           run = captureActualPhaseOneDamage(run, t, true);
-        } else if (run.target.continuousPhases && ascended) {
-          run = captureActualPhaseOneDamage(run, t, true);
-        }
-        if (run.target.continuousPhases && run.target.phase1Complete && !ascended) {
-          saveRun(logic.completeTarget(run, t));
-          log(`${run.target.name} did not enter Phase 2 after Phase 1; returning to the hub.`);
-          returnToHub(run);
-          return;
         }
         if (phaseDuel && run.target.phased) {
           if (phaseDuel.activeId !== run.target.monsterId) {
@@ -4109,10 +4107,16 @@
             return;
           }
           controller.setPotions(potions);
+          // engine.start() may synchronously report an already-reached target.
+          // Persist the cleared action first so that the completion callback is
+          // never overwritten with this older battle run afterwards.
+          saveRun(logic.clearAction(run));
           controller.start();
           log(
             `Monster Auto Battle started against ${run.target.name} with a ${damageTarget.damage} Phase ${damageTarget.phase} target.`,
           );
+          checkFight();
+          return;
         }
         saveRun(logic.clearAction(run));
         checkFight();
@@ -4143,22 +4147,6 @@
         detachFight();
         const label = logic.routeLabel(run.routeId);
         const decision = logic.decideAfterFight(state.reason);
-        if (
-          decision === 'complete' &&
-          state.reason === 'target' &&
-          run.target.continuousPhases === true &&
-          fight.damageTarget.phase === 1
-        ) {
-          const actualDamage = Number(state.yourDamage) || dom.readPlayerDamage(doc);
-          const target = {
-            ...logic.withActualPhaseOneDamage(run.target, actualDamage),
-            phase1Complete: true,
-          };
-          saveRun(logic.clearAction({ ...run, target }));
-          log(`${run.target.name} reached its Phase 1 target; reloading to enter Phase 2.`);
-          reloadPage();
-          return;
-        }
         if (decision === 'complete') {
           saveRun(logic.completeTarget(run, t));
           log(
