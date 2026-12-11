@@ -287,7 +287,12 @@ function createEngine(options) {
   }
 
   function findMonsterCard() {
-    return queryAll(SEL.monsterCard).find((card) => query(SEL.attack, card)) || null;
+    const cards = queryAll(SEL.monsterCard);
+    const cardWithAttack = cards.find((card) => query(SEL.attack, card));
+    if (cardWithAttack) return cardWithAttack;
+    // Some mobile/boss layouts render the active attack bar as a sibling of
+    // the monster card. There is only one active combat area on battle.php.
+    return cards.length && queryAll(SEL.attack).length ? cards[0] : null;
   }
 
   function getMonsterKey(card = state.card) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.11.27
+// @version      0.11.29
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -3222,6 +3222,7 @@
     // so reloads, navigation and mobile tab freezes resume where they left off.
 
     const { formatGameNumber } = require('../../core/numbers');
+    const { sleep } = require('../../core/time');
     const { pickPotion, potionsOfType, readPotionInventory, usePotion } = require('../../core/potions');
     const { COMMAND_KEY, publishWorkerStatus } = require('../../core/protocol');
     const { createJsonStore, getStorage } = require('../../core/storage');
@@ -3240,6 +3241,7 @@
     const PHASE1_DAMAGE_KEY = 'veyra:bossworker:phase1-actual:v1';
     const PHASE1_DAMAGE_TTL_MS = 7 * 24 * 60 * 60_000;
     const PHASE1_DAMAGE_MAX_RECORDS = 100;
+    const BATTLE_ATTACK_SETTLE_MS = 1_500;
 
     function createBossWorker({
       win,
@@ -3250,6 +3252,7 @@
       fetchJson = null,
       getUserId,
       bridge = mabBridge,
+      wait = sleep,
       now = () => Date.now(),
       logger = console,
     }) {
@@ -3927,7 +3930,13 @@
               reloadPage();
               return;
             }
-            configureAndStart(controller, current, damageTarget, t);
+            if (current.routeId === 'wave3' || current.routeId === 'olympus') {
+              log(`Waiting ${BATTLE_ATTACK_SETTLE_MS / 1_000} seconds for all battle attacks to become available.`);
+              await wait(BATTLE_ATTACK_SETTLE_MS);
+            }
+            const settled = validateBattleRun(visitId, monsterId, now());
+            if (!settled) return;
+            configureAndStart(controller, settled, damageTarget, now());
           } catch (error) {
             log(`Starting the boss fight failed: ${error?.message || error}`, 'warn');
           } finally {
@@ -4095,7 +4104,8 @@
           if (attackConfigured === false) {
             appendAttackDebugLog(store, 'boss-worker', 'attack plan rejected by controller', attackPlan);
             detachFight();
-            finish(run, 'error', 'None of the configured attacks is available in Monster Auto Battle.', t);
+            const failed = finish(run, 'error', 'None of the configured attacks is available in Monster Auto Battle.', t);
+            returnToHub(failed);
             return;
           }
           controller.setPotions(potions);
@@ -4440,6 +4450,7 @@
     });
 
     module.exports = {
+      BATTLE_ATTACK_SETTLE_MS,
       JOIN_URL,
       PHASE_DUEL_ACTION_URL,
       PHASE_DUEL_STATE_URL,
@@ -10849,17 +10860,28 @@
             return Boolean(fallbackKeys);
           }
           const attackKeys = [];
+          const unavailableSkillIds = [];
           for (const rawId of source.skillIds || []) {
             const skillId = String(rawId);
             const matches = state.attacks.filter((attack) => attack.skillId === skillId);
             const attack = matches.find((candidate) => candidate.group === GROUP_STANDARD) || matches[0];
             if (!attack) {
-              engine.debug('controller rejected unavailable pattern skill', { skillId, source });
-              return false;
+              unavailableSkillIds.push(skillId);
+              continue;
             }
             attackKeys.push(attack.key);
           }
-          if (!attackKeys.length) return false;
+          if (unavailableSkillIds.length) {
+            engine.debug('controller skipped unavailable pattern skills', { unavailableSkillIds, source });
+          }
+          if (!attackKeys.length) {
+            // Class attacks can differ between characters or appear slightly
+            // after the normal attack bar. Keep the route usable with its
+            // configured fallback attacks instead of rejecting the whole plan.
+            state.settings.primaryMode = 'attack';
+            afterSettingsChange();
+            return Boolean(fallbackKeys);
+          }
           const pattern = {
             attackKeys,
             useStaminaPotions: source.useStaminaPotions === true,
@@ -11208,7 +11230,12 @@
       }
 
       function findMonsterCard() {
-        return queryAll(SEL.monsterCard).find((card) => query(SEL.attack, card)) || null;
+        const cards = queryAll(SEL.monsterCard);
+        const cardWithAttack = cards.find((card) => query(SEL.attack, card));
+        if (cardWithAttack) return cardWithAttack;
+        // Some mobile/boss layouts render the active attack bar as a sibling of
+        // the monster card. There is only one active combat area on battle.php.
+        return cards.length && queryAll(SEL.attack).length ? cards[0] : null;
       }
 
       function getMonsterKey(card = state.card) {

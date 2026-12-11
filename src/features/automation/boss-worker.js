@@ -10,6 +10,7 @@
 // so reloads, navigation and mobile tab freezes resume where they left off.
 
 const { formatGameNumber } = require('../../core/numbers');
+const { sleep } = require('../../core/time');
 const { pickPotion, potionsOfType, readPotionInventory, usePotion } = require('../../core/potions');
 const { COMMAND_KEY, publishWorkerStatus } = require('../../core/protocol');
 const { createJsonStore, getStorage } = require('../../core/storage');
@@ -28,6 +29,7 @@ const PHASE_DUEL_ACTION_URL = '/pvp_style_action.php';
 const PHASE1_DAMAGE_KEY = 'veyra:bossworker:phase1-actual:v1';
 const PHASE1_DAMAGE_TTL_MS = 7 * 24 * 60 * 60_000;
 const PHASE1_DAMAGE_MAX_RECORDS = 100;
+const BATTLE_ATTACK_SETTLE_MS = 1_500;
 
 function createBossWorker({
   win,
@@ -38,6 +40,7 @@ function createBossWorker({
   fetchJson = null,
   getUserId,
   bridge = mabBridge,
+  wait = sleep,
   now = () => Date.now(),
   logger = console,
 }) {
@@ -715,7 +718,13 @@ function createBossWorker({
           reloadPage();
           return;
         }
-        configureAndStart(controller, current, damageTarget, t);
+        if (current.routeId === 'wave3' || current.routeId === 'olympus') {
+          log(`Waiting ${BATTLE_ATTACK_SETTLE_MS / 1_000} seconds for all battle attacks to become available.`);
+          await wait(BATTLE_ATTACK_SETTLE_MS);
+        }
+        const settled = validateBattleRun(visitId, monsterId, now());
+        if (!settled) return;
+        configureAndStart(controller, settled, damageTarget, now());
       } catch (error) {
         log(`Starting the boss fight failed: ${error?.message || error}`, 'warn');
       } finally {
@@ -883,7 +892,8 @@ function createBossWorker({
       if (attackConfigured === false) {
         appendAttackDebugLog(store, 'boss-worker', 'attack plan rejected by controller', attackPlan);
         detachFight();
-        finish(run, 'error', 'None of the configured attacks is available in Monster Auto Battle.', t);
+        const failed = finish(run, 'error', 'None of the configured attacks is available in Monster Auto Battle.', t);
+        returnToHub(failed);
         return;
       }
       controller.setPotions(potions);
@@ -1228,6 +1238,7 @@ const bossWorkerFeature = Object.freeze({
 });
 
 module.exports = {
+  BATTLE_ATTACK_SETTLE_MS,
   JOIN_URL,
   PHASE_DUEL_ACTION_URL,
   PHASE_DUEL_STATE_URL,

@@ -604,6 +604,34 @@ test('a global attack pattern advances through every attack and loops', async ()
   assert.deepEqual(skillIds, ['0', '-1', '0', '-1']);
 });
 
+test('an unavailable class skill does not reject the remaining global pattern', () => {
+  const { engine } = createBattlePage();
+  const controller = createController(engine);
+  assert.equal(controller.setAttackPlan({
+    fallbackSkillIds: ['0'],
+    useGlobal: true,
+    globalPattern: {
+      skillIds: ['9999', '-1', '0'],
+      useStaminaPotions: false,
+      useManaPotions: false,
+    },
+  }), true);
+  assert.equal(engine.state.settings.primaryMode, 'global-pattern');
+  assert.deepEqual(engine.state.settings.globalPattern.attackKeys, ['-1|Power Slash', '0|Slash (1)']);
+});
+
+test('a wholly unavailable pattern falls back to the route attacks', () => {
+  const { engine } = createBattlePage();
+  const controller = createController(engine);
+  assert.equal(controller.setAttackPlan({
+    fallbackSkillIds: ['-1', '0'],
+    useGlobal: true,
+    globalPattern: { skillIds: ['9999'], useStaminaPotions: false, useManaPotions: false },
+  }), true);
+  assert.equal(engine.state.settings.primaryMode, 'attack');
+  assert.deepEqual(engine.state.settings.attackKeys, ['-1|Power Slash', '0|Slash (1)', '0|Slash (1)']);
+});
+
 test('a zero-damage class skill advances a click-mode pattern after spending mana', async () => {
   const support = attackButton('7', 'Killer Instinct', {
     skillName: 'Killer Instinct',

@@ -86,17 +86,28 @@ function createController(engine, syncForm = () => {}) {
         return Boolean(fallbackKeys);
       }
       const attackKeys = [];
+      const unavailableSkillIds = [];
       for (const rawId of source.skillIds || []) {
         const skillId = String(rawId);
         const matches = state.attacks.filter((attack) => attack.skillId === skillId);
         const attack = matches.find((candidate) => candidate.group === GROUP_STANDARD) || matches[0];
         if (!attack) {
-          engine.debug('controller rejected unavailable pattern skill', { skillId, source });
-          return false;
+          unavailableSkillIds.push(skillId);
+          continue;
         }
         attackKeys.push(attack.key);
       }
-      if (!attackKeys.length) return false;
+      if (unavailableSkillIds.length) {
+        engine.debug('controller skipped unavailable pattern skills', { unavailableSkillIds, source });
+      }
+      if (!attackKeys.length) {
+        // Class attacks can differ between characters or appear slightly
+        // after the normal attack bar. Keep the route usable with its
+        // configured fallback attacks instead of rejecting the whole plan.
+        state.settings.primaryMode = 'attack';
+        afterSettingsChange();
+        return Boolean(fallbackKeys);
+      }
       const pattern = {
         attackKeys,
         useStaminaPotions: source.useStaminaPotions === true,

@@ -192,6 +192,7 @@ function createEnv({ routeId = 'olympus', configure, visitId = 'v1', phase = 'ru
   }
   const posts = [];
   const fetches = [];
+  const waits = [];
   const env = {
     store,
     storage,
@@ -199,6 +200,7 @@ function createEnv({ routeId = 'olympus', configure, visitId = 'v1', phase = 'ru
     clock,
     posts,
     fetches,
+    waits,
     phaseStates: [],
     joinAnswer: 'You have successfully joined the battle!',
     controller: null,
@@ -227,6 +229,7 @@ function createEnv({ routeId = 'olympus', configure, visitId = 'v1', phase = 'ru
           whenController: async () => env.controller,
           getController: () => env.controller,
         },
+        wait: async (milliseconds) => waits.push(milliseconds),
         now: () => clock.time,
         logger: { info() {}, warn() {}, error() {} },
       });
@@ -1008,6 +1011,7 @@ test('Wave 3 reloads after Phase 1 and starts Phase 2 only on the active gold fo
   let page = env.page(href, fakeDoc({ selectors: { [dom.SELECTORS.monsterImage]: phaseOneImage } }));
   page.worker.tick();
   await flush();
+  assert.deepEqual(env.waits, [1_500]);
   assert.equal(env.controller.calls[0][0], 'target');
   assert.equal(env.controller.calls[0][1], 3e9);
 
