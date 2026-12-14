@@ -221,6 +221,20 @@ test('standalone expedition endpoint follows the lodge map used by the page', ()
   assert.equal(helpers.normalizeLodgeMap('invalid'), 24);
 });
 
+test('standalone expedition endpoint follows the current Sanctuary expedition URL', () => {
+  const endpoint = helpers.createEndpoint(
+    'https://demonicscans.org',
+    '',
+    24,
+    '/event_hunt.php?event=13&embed=1&tab=expeditions',
+  );
+  assert.equal(endpoint.pathname, '/event_hunt.php');
+  assert.equal(endpoint.searchParams.get('event'), '13');
+  assert.equal(endpoint.searchParams.get('embed'), '1');
+  assert.equal(endpoint.searchParams.get('tab'), 'expeditions');
+  assert.equal(endpoint.searchParams.has('lodge_map'), false);
+});
+
 test('standalone expedition combat uses a cheaper skill when only it can reach an enemy healer', () => {
   const skillCatalog = catalog();
   skillCatalog.skills.expensive.range = 1;

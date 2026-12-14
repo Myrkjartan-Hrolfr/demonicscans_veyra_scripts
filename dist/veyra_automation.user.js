@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.12.0
+// @version      0.12.1
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -15621,10 +15621,23 @@
         return Number.isSafeInteger(map) && map > 0 ? map : 24;
       }
 
-      function createEndpoint(origin, mode = '', lodgeMap = 24) {
-        const url = new URL('/event_hunt.php', origin);
-        url.searchParams.set('event', '13');
-        url.searchParams.set('lodge_map', String(normalizeLodgeMap(lodgeMap)));
+      function createEndpoint(origin, mode = '', lodgeMap = 24, configuredPath = '') {
+        let url;
+        try {
+          const configured = new URL(configuredPath, origin);
+          url = configured.origin === origin &&
+            /\/event_hunt\.php\/?$/i.test(configured.pathname) &&
+            configured.searchParams.get('event') === '13'
+            ? configured
+            : null;
+        } catch {
+          url = null;
+        }
+        if (!url) {
+          url = new URL('/event_hunt.php', origin);
+          url.searchParams.set('event', '13');
+          url.searchParams.set('lodge_map', String(normalizeLodgeMap(lodgeMap)));
+        }
         url.searchParams.set('tab', 'expeditions');
         const normalizedMode = normalizeExpeditionMode(mode);
         if (normalizedMode) url.searchParams.set('mode', normalizedMode);
@@ -15702,6 +15715,11 @@
         } catch {}
         const pageLodgeMap = Number(page.searchParams.get('lodge_map') || page.searchParams.get('map')) || 0;
         const activeLodgeMap = normalizeLodgeMap(bootLodgeMap || pageLodgeMap);
+        let configuredEndpoint = '';
+        try {
+          const config = JSON.parse(doc.getElementById('markerless-config')?.textContent || 'null');
+          configuredEndpoint = String(config?.expeditionsUrl || '');
+        } catch {}
         const lodgePage = /\/event_page\.php$/i.test(page.pathname) && page.searchParams.get('event') === '13' && pageLodgeMap > 0;
         const huntPage = /\/event_hunt\.php$/i.test(page.pathname) && page.searchParams.get('event') === '13' && Boolean(initialBoot || pageLodgeMap);
         if ((!lodgePage && !huntPage) || win.__veyraExpeditionAutoLoaded) return;
@@ -15913,7 +15931,7 @@
         }
 
         function endpoint() {
-          return createEndpoint(win.location.origin, expeditionMode(), activeLodgeMap);
+          return createEndpoint(win.location.origin, expeditionMode(), activeLodgeMap, configuredEndpoint);
         }
 
         function attribute(tag, name) {
