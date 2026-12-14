@@ -1208,6 +1208,15 @@
       if (party.status === 'ready') {
         const own = members.find((member) => Number(member.USER_ID) === userId());
         if (own && !Number(own.READY)) return perform('ready', { party: party.id }, `ready:${party.id}`, 'Confirming departure…');
+        const allReady = members.length >= minimum && members.every((member) => Number(member.READY) === 1);
+        if (creator && runtime.catalog?.creatorStartOnly && allReady) {
+          return perform(
+            'start',
+            { party: party.id },
+            `start:${party.id}`,
+            'Everyone is ready; starting the expedition…',
+          );
+        }
         return setStatus('Departure confirmed; waiting for the expedition to begin.');
       }
       setStatus(`Waiting for party state: ${party.status || 'unknown'}.`, 3_000);
