@@ -115,14 +115,6 @@ const STYLES = `
   }
   .${UI_ID}__section-title:first-child { margin-top: 0; }
   .${UI_ID}__routes { display: grid; gap: 8px; }
-  .${UI_ID}__event-group, .${UI_ID}__event-item {
-    border: 1px solid #2f324d; border-radius: 11px; background: #1d1f2c; overflow: hidden;
-  }
-  .${UI_ID}__event-group > summary, .${UI_ID}__event-item > summary {
-    padding: 11px; color: #f4f5ff; font-weight: 800; cursor: pointer; list-style-position: inside;
-  }
-  .${UI_ID}__event-group > .${UI_ID}__routes { padding: 0 8px 8px; }
-  .${UI_ID}__event-item > .${UI_ID}__route { margin: 0 8px 8px; border-radius: 9px; }
   .${UI_ID}__route {
     display: grid; grid-template-columns: minmax(0,1fr) auto;
     gap: 9px 12px; align-items: center; padding: 11px;
@@ -809,17 +801,9 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     body.appendChild(routeList);
     if (eventRoutes.length) {
       body.appendChild(make('div', { className: cls('section-title'), text: 'Events' }));
-      const eventGroup = make('details', { className: cls('event-group') });
-      eventGroup.appendChild(make('summary', { text: 'Events' }));
       const eventList = make('div', { className: cls('routes') });
-      for (const route of eventRoutes) {
-        const eventItem = make('details', { className: cls('event-item') });
-        eventItem.appendChild(make('summary', { text: route.label }));
-        eventItem.appendChild(buildRouteRow(route));
-        eventList.appendChild(eventItem);
-      }
-      eventGroup.appendChild(eventList);
-      body.appendChild(eventGroup);
+      for (const route of eventRoutes) eventList.appendChild(buildRouteRow(route));
+      body.appendChild(eventList);
     }
     body.appendChild(make('div', { className: cls('section-title'), text: 'Combat' }));
     const attackList = make('div', { className: cls('routes') });

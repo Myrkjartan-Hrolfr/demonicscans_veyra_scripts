@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.13.0
+// @version      0.13.2
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -31678,6 +31678,10 @@
     const POLL_INTERVAL_MS = 1_000;
     const LEASE_MS = 15_000;
     const LEASE_RENEW_MS = 5_000;
+    const INDEPENDENT_ROUTE_CONFIG_KEYS = Object.freeze({
+      dragonrealm: 'veyra:orchestrator:route:dragonrealm:v1',
+      plague: 'veyra:orchestrator:route:plague:v1',
+    });
 
     function outcomeForSettledStatus(status, fallback = 'error') {
       if (status?.state === 'done') return 'done';
@@ -31703,7 +31707,16 @@
       const setStatus = (text) => ui.setStatus(text);
 
       function loadConfig() {
-        const config = normalizeConfig(store.read(CONFIG_KEY));
+        const source = store.read(CONFIG_KEY);
+        const config = normalizeConfig(source);
+        for (const [routeId, key] of Object.entries(INDEPENDENT_ROUTE_CONFIG_KEYS)) {
+          const savedRoute = store.read(key);
+          if (!savedRoute || typeof savedRoute !== 'object') continue;
+          config.routes[routeId] = normalizeConfig({
+            ...config,
+            routes: { ...config.routes, [routeId]: savedRoute },
+          }).routes[routeId];
+        }
         store.write(CONFIG_KEY, config);
         return config;
       }
@@ -31723,6 +31736,9 @@
       function saveConfig(config) {
         const normalized = normalizeConfig(config);
         store.write(CONFIG_KEY, normalized);
+        for (const [routeId, key] of Object.entries(INDEPENDENT_ROUTE_CONFIG_KEYS)) {
+          store.write(key, normalized.routes[routeId]);
+        }
         ui.update(normalized, loadRuntime());
         return normalized;
       }
@@ -32582,14 +32598,6 @@
       }
       .${UI_ID}__section-title:first-child { margin-top: 0; }
       .${UI_ID}__routes { display: grid; gap: 8px; }
-      .${UI_ID}__event-group, .${UI_ID}__event-item {
-        border: 1px solid #2f324d; border-radius: 11px; background: #1d1f2c; overflow: hidden;
-      }
-      .${UI_ID}__event-group > summary, .${UI_ID}__event-item > summary {
-        padding: 11px; color: #f4f5ff; font-weight: 800; cursor: pointer; list-style-position: inside;
-      }
-      .${UI_ID}__event-group > .${UI_ID}__routes { padding: 0 8px 8px; }
-      .${UI_ID}__event-item > .${UI_ID}__route { margin: 0 8px 8px; border-radius: 9px; }
       .${UI_ID}__route {
         display: grid; grid-template-columns: minmax(0,1fr) auto;
         gap: 9px 12px; align-items: center; padding: 11px;
@@ -33276,17 +33284,9 @@
         body.appendChild(routeList);
         if (eventRoutes.length) {
           body.appendChild(make('div', { className: cls('section-title'), text: 'Events' }));
-          const eventGroup = make('details', { className: cls('event-group') });
-          eventGroup.appendChild(make('summary', { text: 'Events' }));
           const eventList = make('div', { className: cls('routes') });
-          for (const route of eventRoutes) {
-            const eventItem = make('details', { className: cls('event-item') });
-            eventItem.appendChild(make('summary', { text: route.label }));
-            eventItem.appendChild(buildRouteRow(route));
-            eventList.appendChild(eventItem);
-          }
-          eventGroup.appendChild(eventList);
-          body.appendChild(eventGroup);
+          for (const route of eventRoutes) eventList.appendChild(buildRouteRow(route));
+          body.appendChild(eventList);
         }
         body.appendChild(make('div', { className: cls('section-title'), text: 'Combat' }));
         const attackList = make('div', { className: cls('routes') });

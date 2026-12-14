@@ -34,6 +34,10 @@ const HOME_PATH = '/game_dash.php';
 const POLL_INTERVAL_MS = 1_000;
 const LEASE_MS = 15_000;
 const LEASE_RENEW_MS = 5_000;
+const INDEPENDENT_ROUTE_CONFIG_KEYS = Object.freeze({
+  dragonrealm: 'veyra:orchestrator:route:dragonrealm:v1',
+  plague: 'veyra:orchestrator:route:plague:v1',
+});
 
 function outcomeForSettledStatus(status, fallback = 'error') {
   if (status?.state === 'done') return 'done';
@@ -59,7 +63,16 @@ function createSchedulerEngine({ win, store, sessionStore, ui }) {
   const setStatus = (text) => ui.setStatus(text);
 
   function loadConfig() {
-    const config = normalizeConfig(store.read(CONFIG_KEY));
+    const source = store.read(CONFIG_KEY);
+    const config = normalizeConfig(source);
+    for (const [routeId, key] of Object.entries(INDEPENDENT_ROUTE_CONFIG_KEYS)) {
+      const savedRoute = store.read(key);
+      if (!savedRoute || typeof savedRoute !== 'object') continue;
+      config.routes[routeId] = normalizeConfig({
+        ...config,
+        routes: { ...config.routes, [routeId]: savedRoute },
+      }).routes[routeId];
+    }
     store.write(CONFIG_KEY, config);
     return config;
   }
@@ -79,6 +92,9 @@ function createSchedulerEngine({ win, store, sessionStore, ui }) {
   function saveConfig(config) {
     const normalized = normalizeConfig(config);
     store.write(CONFIG_KEY, normalized);
+    for (const [routeId, key] of Object.entries(INDEPENDENT_ROUTE_CONFIG_KEYS)) {
+      store.write(key, normalized.routes[routeId]);
+    }
     ui.update(normalized, loadRuntime());
     return normalized;
   }
