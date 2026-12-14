@@ -11,6 +11,7 @@ const FEATURES = Object.freeze([
   ...require('./pvp'),
   ...require('./battle'),
   ...require('./automation'),
+  ...require('./event'),
 ]);
 
 module.exports = { FEATURES };

@@ -12,6 +12,10 @@ const HEADER_FILE = path.join(SRC_DIR, 'userscript.header');
 const COMUNITY_VERSION_HEADER_FILE = path.join(SRC_DIR, 'userscript.comunity-version.header');
 const AUTO_BATTLE_EXTRAS_FILE = path.join(ROOT, 'Auto Battle Extras.user.js');
 const AUTO_BATTLE_EXTRAS_MODULE = 'features/general/auto-battle-extras.js';
+const EXPEDITION_AUTO_FILE = path.join(ROOT, 'expedition-auto.js');
+const EXPEDITION_AUTO_MODULE = 'features/event/expedition-auto.js';
+const DRAGONCALL_COIN_AUTO_FILE = path.join(ROOT, 'dragoncall-coin-auto.js');
+const DRAGONCALL_COIN_AUTO_MODULE = 'features/event/dragoncall-coin-auto.js';
 const BUILD_PROFILE_MODULE = 'build-profile.js';
 const ENTRY = 'main.js';
 const OUT_FILE = path.join(ROOT, 'dist', 'veyra_automation.user.js');
@@ -68,6 +72,58 @@ ${indent(legacy, '    ')}
 });`;
 }
 
+function stripUserscriptHeader(source) {
+  return source.replace(/^\s*\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==\s*/, '').trim();
+}
+
+function expeditionAutoModuleSource() {
+  let source = stripUserscriptHeader(fs.readFileSync(EXPEDITION_AUTO_FILE, 'utf8'));
+  source = source.replace(
+    /^\(function bootstrap\(factory\) \{[\s\S]*?\}\)\(function expeditionAutoFactory\(\) \{/,
+    'const expeditionAuto = (function expeditionAutoFactory() {',
+  );
+  source = source.replace(/\}\);\s*$/, '})();');
+  return `'use strict';
+
+${source}
+
+module.exports = Object.freeze({
+  id: 'dragon-realm-expedition-auto',
+  group: 'Dragon Realm event',
+  settings: [],
+  matches(url) {
+    return /\\/event_(?:page|hunt)\\.php\\/?$/i.test(url.pathname) && url.searchParams.get('event') === '13';
+  },
+  run(ctx) {
+    expeditionAuto.start(ctx.win);
+  },
+});`;
+}
+
+function dragoncallCoinAutoModuleSource() {
+  let source = stripUserscriptHeader(fs.readFileSync(DRAGONCALL_COIN_AUTO_FILE, 'utf8'));
+  source = source.replace(/^\(\(\) => \{\s*['"]use strict['"];?/, '').replace(/\}\)\(\);\s*$/, '').trim();
+  return `'use strict';
+
+module.exports = Object.freeze({
+  id: 'dragoncall-coin-auto',
+  group: 'Dragon Realm event',
+  settings: [],
+  matches(url) {
+    return /\\/event_page\\.php\\/?$/i.test(url.pathname) && url.searchParams.get('event') === '13' && url.searchParams.get('map') === '24';
+  },
+  run(ctx) {
+    const window = ctx.win;
+    const document = ctx.doc;
+    const location = window.location;
+    const Event = window.Event;
+    const MutationObserver = window.MutationObserver;
+    const confirm = window.confirm?.bind(window) || (() => false);
+${indent(source, '    ')}
+  },
+});`;
+}
+
 // The runtime resolves relative require() calls against the requiring module,
 // exactly like Node does for the tests.
 const RUNTIME = `
@@ -108,6 +164,8 @@ function buildBundle({ headerFile, outFile, profile }) {
     const id = moduleId(file);
     let source;
     if (id === AUTO_BATTLE_EXTRAS_MODULE) source = autoBattleExtrasModuleSource();
+    else if (id === EXPEDITION_AUTO_MODULE) source = expeditionAutoModuleSource();
+    else if (id === DRAGONCALL_COIN_AUTO_MODULE) source = dragoncallCoinAutoModuleSource();
     else if (id === BUILD_PROFILE_MODULE) {
       source = `'use strict';\n\nmodule.exports = Object.freeze(${JSON.stringify(profile)});`;
     } else source = fs.readFileSync(file, 'utf8').trimEnd();

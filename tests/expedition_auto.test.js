@@ -45,6 +45,8 @@ test('standalone expedition settings remain safe by default', () => {
     enabled: false,
     autoStart: false,
     fillWithNpcs: true,
+    npcCount: 9,
+    npcClasses: ['', '', '', '', '', '', '', '', ''],
     preferredClass: 'mage',
     preferredPower: 'sharpened_instinct',
     routeChoice: 'left',
@@ -52,6 +54,28 @@ test('standalone expedition settings remain safe by default', () => {
     autoRescue: true,
     collapsed: false,
     disabledSkills: {},
+  });
+});
+
+test('expedition NPC selection respects the requested count and the two-per-class party limit', () => {
+  const settings = helpers.normalizeSettings({
+    npcCount: 2,
+    npcClasses: ['healer', 'healer'],
+  });
+  const player = { USER_ID: 7, IS_TEST: 0, CLASS_KEY: 'healer' };
+  assert.deepEqual(helpers.nextNpcSelection(settings, [player], 7, 10), {
+    done: false,
+    className: 'healer',
+  });
+  const oneHealerNpc = { USER_ID: 0, IS_TEST: 1, CLASS_KEY: 'healer' };
+  assert.match(
+    helpers.nextNpcSelection(settings, [player, oneHealerNpc], 7, 10).error,
+    /including you/,
+  );
+  const automatic = helpers.normalizeSettings({ npcCount: 1, npcClasses: ['unknown'] });
+  assert.deepEqual(helpers.nextNpcSelection(automatic, [player], 7, 10), {
+    done: false,
+    className: '',
   });
 });
 

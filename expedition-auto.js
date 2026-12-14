@@ -34,6 +34,8 @@
     enabled: false,
     autoStart: false,
     fillWithNpcs: true,
+    npcCount: 9,
+    npcClasses: [],
     preferredClass: 'mage',
     preferredPower: 'sharpened_instinct',
     routeChoice: 'left',
@@ -56,10 +58,20 @@
   function normalizeSettings(value) {
     const preferredClass = String(value?.preferredClass || DEFAULTS.preferredClass).toLowerCase();
     const preferredPower = String(value?.preferredPower || DEFAULTS.preferredPower).toLowerCase();
+    const npcCount = Math.max(0, Math.min(9, Math.floor(Number(value?.npcCount ?? DEFAULTS.npcCount) || 0)));
+    const classCounts = {};
+    const npcClasses = Array.from({ length: npcCount }, (_, index) => {
+      const className = String(value?.npcClasses?.[index] || '').toLowerCase();
+      if (!CLASSES.includes(className) || (classCounts[className] || 0) >= 2) return '';
+      classCounts[className] = (classCounts[className] || 0) + 1;
+      return className;
+    });
     return {
       enabled: value?.enabled === true,
       autoStart: value?.autoStart === true,
       fillWithNpcs: value?.fillWithNpcs !== false,
+      npcCount,
+      npcClasses,
       preferredClass: CLASSES.includes(preferredClass) ? preferredClass : DEFAULTS.preferredClass,
       preferredPower: POWER_PREFERENCES.some((power) => power.value === preferredPower) ? preferredPower : DEFAULTS.preferredPower,
       routeChoice: value?.routeChoice === 'right' ? 'right' : 'left',
@@ -68,6 +80,35 @@
       collapsed: value?.collapsed === true,
       disabledSkills: normalizeDisabledSkills(value?.disabledSkills),
     };
+  }
+
+  function nextNpcSelection(settings, members, userId, maximum = 10) {
+    const list = Array.isArray(members) ? members : [];
+    const npcMembers = list.filter((member) => Number(member?.IS_TEST) === 1);
+    const targetCount = Math.min(
+      Math.max(0, Number(settings?.npcCount) || 0),
+      Math.max(0, Number(maximum) - (list.length - npcMembers.length)),
+    );
+    if (npcMembers.length >= targetCount) return { done: true, className: '' };
+
+    const classCounts = {};
+    for (const member of list) {
+      const className = String(member?.CLASS_KEY || '').toLowerCase();
+      if (CLASSES.includes(className)) classCounts[className] = (classCounts[className] || 0) + 1;
+    }
+    const className = String(settings?.npcClasses?.[npcMembers.length] || '').toLowerCase();
+    if (!className) return { done: false, className: '' };
+    if (!CLASSES.includes(className)) return { done: false, error: 'The selected NPC class is invalid.' };
+    if ((classCounts[className] || 0) >= 2) {
+      const own = list.some(
+        (member) => Number(member?.USER_ID) === Number(userId) && String(member?.CLASS_KEY || '').toLowerCase() === className,
+      );
+      return {
+        done: false,
+        error: `No more ${className} companions can be added: each class is limited to two party members${own ? ', including you' : ''}.`,
+      };
+    }
+    return { done: false, className };
   }
 
   function enabledCombatSkills(actor, catalog, settings) {
@@ -870,7 +911,7 @@
       #${PANEL_ID}{position:fixed;z-index:2147483645;left:12px;bottom:12px;width:min(390px,calc(100vw - 24px));max-height:min(82vh,680px);display:flex;flex-direction:column;background:#171a27;color:#f4f5ff;border:1px solid #58628f;border-radius:14px;box-shadow:0 14px 48px #000b;font:13px/1.4 system-ui,Arial,sans-serif;overflow:hidden}
       #${PANEL_ID} *{box-sizing:border-box}#${PANEL_ID} header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 13px;background:#282d45}#${PANEL_ID} header strong{font-size:14px}
       #${PANEL_ID} .ea-body{padding:12px;overflow:auto}#${PANEL_ID}[data-collapsed="true"] .ea-body{display:none}#${PANEL_ID} .ea-actions{display:flex;gap:8px;margin-bottom:9px}
-      #${PANEL_ID} button,#${PANEL_ID} select{min-height:36px;border:1px solid #626b98;border-radius:8px;background:#343b61;color:#fff;padding:7px 9px;font:inherit;font-weight:700;cursor:pointer}
+      #${PANEL_ID} button,#${PANEL_ID} select,#${PANEL_ID} input[type="number"]{min-height:36px;border:1px solid #626b98;border-radius:8px;background:#343b61;color:#fff;padding:7px 9px;font:inherit;font-weight:700;cursor:pointer}
       #${PANEL_ID} .ea-start{flex:1}#${PANEL_ID} .ea-start[data-running="true"]{background:#783c48;border-color:#aa5a67}#${PANEL_ID} .ea-fold{min-width:36px;padding:0}
       #${PANEL_ID} .ea-status{padding:9px;border-radius:8px;background:#22263a;color:#cbd3ff;white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:10px}
       #${PANEL_ID} .ea-grid{display:grid;gap:8px}#${PANEL_ID} label{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px;border:1px solid #34394f;border-radius:8px;background:#202332}
@@ -878,11 +919,12 @@
       #${PANEL_ID} .ea-skill-section{margin-top:12px;padding-top:10px;border-top:1px solid #34394f}#${PANEL_ID} .ea-skill-title{font-weight:800;color:#eef0ff;margin-bottom:7px}
       #${PANEL_ID} .ea-skill-list{display:grid;gap:6px}#${PANEL_ID} .ea-skill-row{padding:7px 8px}#${PANEL_ID} .ea-skill-name{display:block;font-weight:700;color:#f4f5ff}
       #${PANEL_ID} .ea-skill-meta{display:block;color:#aeb5d2;font-size:11px;margin-top:1px}#${PANEL_ID} .ea-skill-row input:disabled{opacity:.65;cursor:not-allowed}
+      #${PANEL_ID} .ea-npc-slots{display:grid;gap:6px;margin-top:7px}#${PANEL_ID} .ea-npc-slot{display:grid;grid-template-columns:72px 1fr;align-items:center;gap:8px}#${PANEL_ID} .ea-npc-slot select{width:100%;max-width:none}
     `;
     doc.head.appendChild(style);
     const root = doc.createElement('section');
     root.id = PANEL_ID;
-    root.innerHTML = `<header><strong>🧭 Expedition Auto</strong><button class="ea-fold" type="button">−</button></header><div class="ea-body"><div class="ea-actions"><button class="ea-start" type="button">Start</button></div><div class="ea-status"></div><div class="ea-grid"><label><span>Start private expeditions automatically</span><input data-key="autoStart" type="checkbox"></label><label><span>Fill empty slots with NPCs</span><input data-key="fillWithNpcs" type="checkbox"></label><label><span>Preferred class</span><select data-key="preferredClass">${CLASSES.map((name) => `<option value="${name}">${name[0].toUpperCase() + name.slice(1)}</option>`).join('')}</select></label><label><span>Preferred route</span><select data-key="routeChoice"><option value="left">Left</option><option value="right">Right</option></select></label><label><span>Preferred power</span><select data-key="preferredPower">${POWER_PREFERENCES.map((power) => `<option value="${power.value}">${power.label}</option>`).join('')}</select></label><label><span>Claim contested rare drops</span><input data-key="claimRareLoot" type="checkbox"></label><label><span>Rescue fallen party members</span><input data-key="autoRescue" type="checkbox"></label></div><section class="ea-skill-section" hidden><div class="ea-skill-title"></div><div class="ea-skill-list"></div><p class="ea-note">Changes apply live to the next available skill action. The 0-Energy skill always remains enabled.</p></section><p class="ea-note">Automatic start can spend daily expedition entries. Combat uses the most expensive ready attack first and avoids marked danger tiles. A background worker keeps polling while this tab is inactive; completely suspended or discarded tabs cannot run userscripts.</p></div>`;
+    root.innerHTML = `<header><strong>🧭 Expedition Auto</strong><button class="ea-fold" type="button">−</button></header><div class="ea-body"><div class="ea-actions"><button class="ea-start" type="button">Start</button></div><div class="ea-status"></div><div class="ea-grid"><label><span>Start private expeditions automatically</span><input data-key="autoStart" type="checkbox"></label><label><span>Add NPC companions</span><input data-key="fillWithNpcs" type="checkbox"></label><label><span>Number of NPCs</span><input data-key="npcCount" type="number" min="0" max="9" step="1"></label><section class="ea-npc-settings"><strong>NPC classes</strong><div class="ea-npc-slots"></div><p class="ea-note">Automatic lets the game choose. A class may occur at most twice in the whole party, including your character.</p></section><label><span>Preferred class</span><select data-key="preferredClass">${CLASSES.map((name) => `<option value="${name}">${name[0].toUpperCase() + name.slice(1)}</option>`).join('')}</select></label><label><span>Preferred route</span><select data-key="routeChoice"><option value="left">Left</option><option value="right">Right</option></select></label><label><span>Preferred power</span><select data-key="preferredPower">${POWER_PREFERENCES.map((power) => `<option value="${power.value}">${power.label}</option>`).join('')}</select></label><label><span>Claim contested rare drops</span><input data-key="claimRareLoot" type="checkbox"></label><label><span>Rescue fallen party members</span><input data-key="autoRescue" type="checkbox"></label></div><section class="ea-skill-section" hidden><div class="ea-skill-title"></div><div class="ea-skill-list"></div><p class="ea-note">Changes apply live to the next available skill action. The 0-Energy skill always remains enabled.</p></section><p class="ea-note">Automatic start can spend daily expedition entries. Combat uses the most expensive ready attack first and avoids marked danger tiles. A background worker keeps polling while this tab is inactive; completely suspended or discarded tabs cannot run userscripts.</p></div>`;
     doc.body.appendChild(root);
     const status = root.querySelector('.ea-status');
     const startButton = root.querySelector('.ea-start');
@@ -890,6 +932,7 @@
     const skillSection = root.querySelector('.ea-skill-section');
     const skillTitle = root.querySelector('.ea-skill-title');
     const skillList = root.querySelector('.ea-skill-list');
+    const npcSlots = root.querySelector('.ea-npc-slots');
 
     function ensureUiMounted() {
       if (!style.isConnected) doc.head?.appendChild(style);
@@ -919,7 +962,31 @@
         else input.value = settings[key];
       }
       status.textContent = settings.enabled ? runtime.message : 'Paused.';
+      renderNpcControls();
       renderSkillControls();
+    }
+
+    function renderNpcControls() {
+      npcSlots.replaceChildren();
+      for (let index = 0; index < settings.npcCount; index += 1) {
+        const row = doc.createElement('label');
+        row.className = 'ea-npc-slot';
+        const title = doc.createElement('span');
+        title.textContent = `NPC ${index + 1}`;
+        const select = doc.createElement('select');
+        select.dataset.npcIndex = String(index);
+        select.innerHTML = `<option value="">Automatic</option>${CLASSES.map((name) => `<option value="${name}">${name[0].toUpperCase() + name.slice(1)}</option>`).join('')}`;
+        select.value = settings.npcClasses[index] || '';
+        select.addEventListener('change', () => {
+          const next = [...settings.npcClasses];
+          next[index] = select.value;
+          settings = normalizeSettings({ ...settings, npcClasses: next });
+          runtime.nextTickAt = 0;
+          save();
+        });
+        row.append(title, select);
+        npcSlots.appendChild(row);
+      }
     }
 
     function renderSkillControls() {
@@ -985,7 +1052,11 @@
     });
     for (const input of root.querySelectorAll('[data-key]')) {
       input.addEventListener('change', () => {
-        settings[input.dataset.key] = input.type === 'checkbox' ? input.checked : input.value;
+        settings[input.dataset.key] = input.type === 'checkbox'
+          ? input.checked
+          : input.type === 'number'
+            ? Number(input.value)
+            : input.value;
         settings = normalizeSettings(settings);
         runtime.nextTickAt = 0;
         save();
@@ -1097,7 +1168,19 @@
       const creator = Number(party.creator) === userId();
       if (party.status === 'lobby') {
         if (creator && settings.fillWithNpcs && members.length < maximum) {
-          return perform('npc_fill', { party: party.id }, `fill:${party.id}:${members.length}`, 'Filling party with NPC companions…');
+          const selection = nextNpcSelection(settings, members, userId(), maximum);
+          if (selection.error) return setStatus(selection.error, 10_000);
+          if (!selection.done) {
+            const data = { party: party.id };
+            if (selection.className) data.class = selection.className;
+            const label = selection.className || 'automatic class';
+            return perform(
+              'npc_add',
+              data,
+              `npc:${party.id}:${members.length}:${selection.className}`,
+              `Adding NPC ${members.filter((member) => Number(member.IS_TEST) === 1).length + 1}/${settings.npcCount} (${label})…`,
+            );
+          }
         }
         if (creator && members.length >= minimum) {
           return perform('call_ready', { party: party.id }, `depart:${party.id}`, 'Opening departure confirmation…');
@@ -1261,6 +1344,7 @@
       normalizeExpeditionMode,
       normalizeLodgeMap,
       normalizeSettings,
+      nextNpcSelection,
       needsControlResume,
       skillReady,
       targetable,
