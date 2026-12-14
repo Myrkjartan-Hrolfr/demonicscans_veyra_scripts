@@ -111,6 +111,16 @@
     return { done: false, className };
   }
 
+  function readyPartyAction(party, catalog, userId) {
+    const members = Array.isArray(party?.members) ? party.members : [];
+    const own = members.find((member) => Number(member?.USER_ID) === Number(userId));
+    if (own && Number(own.READY) !== 1) return 'ready';
+    const minimum = Number(catalog?.minParty || 5);
+    const creator = Number(party?.creator) === Number(userId);
+    const allReady = members.length >= minimum && members.every((member) => Number(member?.READY) === 1);
+    return creator && catalog?.creatorStartOnly && allReady ? 'start' : '';
+  }
+
   function enabledCombatSkills(actor, catalog, settings) {
     const actorClass = String(actor?.class || actor?.combat_class || '').toLowerCase();
     const disabled = new Set(settings?.disabledSkills?.[actorClass] || []);
@@ -1206,10 +1216,11 @@
         return setStatus(`Waiting for party members (${members.length}/${minimum}).`, 5_000);
       }
       if (party.status === 'ready') {
-        const own = members.find((member) => Number(member.USER_ID) === userId());
-        if (own && !Number(own.READY)) return perform('ready', { party: party.id }, `ready:${party.id}`, 'Confirming departure…');
-        const allReady = members.length >= minimum && members.every((member) => Number(member.READY) === 1);
-        if (creator && runtime.catalog?.creatorStartOnly && allReady) {
+        const action = readyPartyAction(party, runtime.catalog, userId());
+        if (action === 'ready') {
+          return perform('ready', { party: party.id }, `ready:${party.id}`, 'Confirming departure…');
+        }
+        if (action === 'start') {
           return perform(
             'start',
             { party: party.id },
@@ -1372,6 +1383,7 @@
       normalizeLodgeMap,
       normalizeSettings,
       nextNpcSelection,
+      readyPartyAction,
       needsControlResume,
       skillReady,
       targetable,

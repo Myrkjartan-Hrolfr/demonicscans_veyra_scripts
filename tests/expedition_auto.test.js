@@ -79,6 +79,21 @@ test('expedition NPC selection respects the requested count and the two-per-clas
   });
 });
 
+test('the private expedition creator starts once every party member is ready', () => {
+  const members = Array.from({ length: 5 }, (_, index) => ({
+    USER_ID: index === 0 ? 7 : 0,
+    READY: 1,
+  }));
+  const party = { creator: 7, members };
+  const catalog = { minParty: 5, creatorStartOnly: true };
+  assert.equal(helpers.readyPartyAction(party, catalog, 7), 'start');
+  assert.equal(helpers.readyPartyAction({ ...party, creator: 8 }, catalog, 7), '');
+  assert.equal(
+    helpers.readyPartyAction({ ...party, members: [{ ...members[0], READY: 0 }, ...members.slice(1)] }, catalog, 7),
+    'ready',
+  );
+});
+
 test('standalone expedition skill selection is stored per class and keeps zero-cost skills enabled', () => {
   const settings = helpers.normalizeSettings({
     disabledSkills: {

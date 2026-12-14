@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.12.1
+// @version      0.12.2
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -14937,6 +14937,16 @@
         return { done: false, className };
       }
 
+      function readyPartyAction(party, catalog, userId) {
+        const members = Array.isArray(party?.members) ? party.members : [];
+        const own = members.find((member) => Number(member?.USER_ID) === Number(userId));
+        if (own && Number(own.READY) !== 1) return 'ready';
+        const minimum = Number(catalog?.minParty || 5);
+        const creator = Number(party?.creator) === Number(userId);
+        const allReady = members.length >= minimum && members.every((member) => Number(member?.READY) === 1);
+        return creator && catalog?.creatorStartOnly && allReady ? 'start' : '';
+      }
+
       function enabledCombatSkills(actor, catalog, settings) {
         const actorClass = String(actor?.class || actor?.combat_class || '').toLowerCase();
         const disabled = new Set(settings?.disabledSkills?.[actorClass] || []);
@@ -16032,8 +16042,18 @@
             return setStatus(`Waiting for party members (${members.length}/${minimum}).`, 5_000);
           }
           if (party.status === 'ready') {
-            const own = members.find((member) => Number(member.USER_ID) === userId());
-            if (own && !Number(own.READY)) return perform('ready', { party: party.id }, `ready:${party.id}`, 'Confirming departure…');
+            const action = readyPartyAction(party, runtime.catalog, userId());
+            if (action === 'ready') {
+              return perform('ready', { party: party.id }, `ready:${party.id}`, 'Confirming departure…');
+            }
+            if (action === 'start') {
+              return perform(
+                'start',
+                { party: party.id },
+                `start:${party.id}`,
+                'Everyone is ready; starting the expedition…',
+              );
+            }
             return setStatus('Departure confirmed; waiting for the expedition to begin.');
           }
           setStatus(`Waiting for party state: ${party.status || 'unknown'}.`, 3_000);
@@ -16189,6 +16209,7 @@
           normalizeLodgeMap,
           normalizeSettings,
           nextNpcSelection,
+          readyPartyAction,
           needsControlResume,
           skillReady,
           targetable,
