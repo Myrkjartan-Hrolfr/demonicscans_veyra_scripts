@@ -2,8 +2,13 @@
 
 const { COMMAND_KEY, normalizeVisit, publishWorkerStatus } = require('../../core/protocol');
 const { CONFIG_KEY, normalizeConfig } = require('../../scheduler/config');
+const { getRoute } = require('../../routes');
 
 const EXPEDITION_SETTINGS_KEY = 'veyra:expedition-auto:settings:v1';
+const INDEPENDENT_ROUTE_CONFIG_KEYS = Object.freeze({
+  dragonrealm: 'veyra:orchestrator:route:dragonrealm:v1',
+  plague: 'veyra:orchestrator:route:plague:v1',
+});
 
 function createEventWorker(ctx, routeId) {
   const { win, doc, store } = ctx;
@@ -19,7 +24,12 @@ function createEventWorker(ctx, routeId) {
   }
 
   function settings() {
-    return normalizeConfig(store.read(CONFIG_KEY)).routes[routeId]?.settings || {};
+    const shared = normalizeConfig(store.read(CONFIG_KEY)).routes[routeId]?.settings || {};
+    const savedRoute = store.read(INDEPENDENT_ROUTE_CONFIG_KEYS[routeId]);
+    const selected = savedRoute?.settings && typeof savedRoute.settings === 'object'
+      ? savedRoute.settings
+      : shared;
+    return getRoute(routeId)?.normalizeSettings?.(selected) || selected;
   }
 
   function selectedModules(value) {
