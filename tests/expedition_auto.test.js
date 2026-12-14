@@ -94,6 +94,14 @@ test('the private expedition creator starts once every party member is ready', (
   );
 });
 
+test('the expedition helper finds the enabled Return to battle action', () => {
+  const disabled = { textContent: 'Return to battle', disabled: true };
+  const active = { textContent: '  Return to battle  ', disabled: false };
+  const root = { querySelectorAll: () => [disabled, active] };
+  assert.equal(helpers.findButtonByText(root, 'Return to battle'), active);
+  assert.equal(helpers.findButtonByText(root, 'Start expedition'), null);
+});
+
 test('standalone expedition skill selection is stored per class and keeps zero-cost skills enabled', () => {
   const settings = helpers.normalizeSettings({
     disabledSkills: {

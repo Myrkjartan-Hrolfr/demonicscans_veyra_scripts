@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.12.2
+// @version      0.12.3
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -14947,6 +14947,13 @@
         return creator && catalog?.creatorStartOnly && allReady ? 'start' : '';
       }
 
+      function findButtonByText(root, text) {
+        const wanted = String(text || '').trim().toLowerCase();
+        return [...(root?.querySelectorAll?.('button') || [])].find(
+          (button) => String(button?.textContent || '').trim().toLowerCase() === wanted && !button.disabled,
+        ) || null;
+      }
+
       function enabledCombatSkills(actor, catalog, settings) {
         const actorClass = String(actor?.class || actor?.combat_class || '').toLowerCase();
         const disabled = new Set(settings?.disabledSkills?.[actorClass] || []);
@@ -15805,6 +15812,25 @@
           if (delay > 0) runtime.nextTickAt = Date.now() + delay;
         }
 
+        function clickExpeditionAction(text) {
+          const direct = findButtonByText(doc, text);
+          if (direct) {
+            direct.click?.();
+            return true;
+          }
+          for (const frame of doc.querySelectorAll?.('iframe.hunt-frame') || []) {
+            try {
+              const button = findButtonByText(frame.contentDocument, text);
+              if (!button) continue;
+              button.click?.();
+              return true;
+            } catch {
+              // A cross-origin or not-yet-loaded frame is retried on the next tick.
+            }
+          }
+          return false;
+        }
+
         function renderControls() {
           root.dataset.collapsed = String(settings.collapsed);
           foldButton.textContent = settings.collapsed ? '+' : '−';
@@ -16077,6 +16103,9 @@
           const actor = actorFor(run, userId());
           syncSkillControls(actor);
           const section = `Section ${Number(run.section || 0) + 1}/${run.sections?.length || '?'}`;
+          if (run.phase === 'battle' && clickExpeditionAction('Return to battle')) {
+            return setStatus(`${section} · Opening the active battle…`, 1_500);
+          }
           const mapAction = doc.getElementById('mapAction');
           const mapPage = doc.getElementById('mapPage');
           if (run.phase === 'battle' && mapAction && mapPage?.hidden === false && /enter\s+battle/i.test(mapAction.textContent || '')) {
@@ -16210,6 +16239,7 @@
           normalizeSettings,
           nextNpcSelection,
           readyPartyAction,
+          findButtonByText,
           needsControlResume,
           skillReady,
           targetable,
