@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.12.3
+// @version      0.13.0
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7149,6 +7149,137 @@
       readStamina,
     };
   },
+  "features/automation/event-worker.js": function (module, exports, require) {
+    'use strict';
+
+    const { COMMAND_KEY, normalizeVisit, publishWorkerStatus } = require('../../core/protocol');
+    const { CONFIG_KEY, normalizeConfig } = require('../../scheduler/config');
+
+    const EXPEDITION_SETTINGS_KEY = 'veyra:expedition-auto:settings:v1';
+
+    function createEventWorker(ctx, routeId) {
+      const { win, doc, store } = ctx;
+      const runtime = { interval: 0, visitId: '', moduleStates: {}, stopped: false, dragoncallAttempts: 0 };
+
+      function command() {
+        const value = normalizeVisit(store.read(COMMAND_KEY), () => true);
+        return value?.taskId === routeId ? value : null;
+      }
+
+      function publish(state, safeToLeave, message, visitId = runtime.visitId) {
+        publishWorkerStatus(store, routeId, { visitId, workerId: `${routeId}-event-worker`, state, safeToLeave, message });
+      }
+
+      function settings() {
+        return normalizeConfig(store.read(CONFIG_KEY)).routes[routeId]?.settings || {};
+      }
+
+      function selectedModules(value) {
+        if (routeId === 'dragonrealm') {
+          return [value.expeditionEnabled && 'expedition', value.gachaEnabled && 'gacha'].filter(Boolean);
+        }
+        return value.rouletteEnabled ? ['roulette'] : [];
+      }
+
+      function configureManagedMode(visit) {
+        const value = settings();
+        runtime.visitId = visit.visitId;
+        runtime.moduleStates = {};
+        runtime.dragoncallAttempts = 0;
+        if (routeId === 'dragonrealm') {
+          try {
+            const previous = JSON.parse(win.localStorage.getItem(EXPEDITION_SETTINGS_KEY) || 'null') || {};
+            win.localStorage.setItem(EXPEDITION_SETTINGS_KEY, JSON.stringify({ ...previous, ...value, enabled: value.expeditionEnabled === true, collapsed: true }));
+          } catch {}
+        }
+        win.__veyraManagedEvent = {
+          routeId,
+          visitId: visit.visitId,
+          settings: value,
+          report(moduleId, state, message) {
+            if (runtime.visitId !== visit.visitId) return;
+            runtime.moduleStates[moduleId] = { state, message: String(message || '') };
+            evaluate(visit, value);
+          },
+        };
+      }
+
+      function evaluate(visit, value = settings()) {
+        const modules = selectedModules(value);
+        if (!modules.length) {
+          publish('done', true, 'No event automation is enabled.', visit.visitId);
+          return;
+        }
+        const states = modules.map((id) => runtime.moduleStates[id]);
+        const active = states.find((entry) => entry && entry.state === 'working');
+        if (active) return publish('working', false, active.message || 'Event automation is working…', visit.visitId);
+        if (states.every((entry) => entry && ['done', 'error'].includes(entry.state))) {
+          const failures = states.filter((entry) => entry.state === 'error');
+          const message = failures.length ? failures.map((entry) => entry.message).join(' · ') : 'Event automation completed.';
+          return publish(failures.length ? 'error' : 'done', true, message, visit.visitId);
+        }
+        publish('working', false, 'Preparing event automation…', visit.visitId);
+      }
+
+      function openDragoncallIfNeeded() {
+        if (routeId !== 'dragonrealm' || !settings().gachaEnabled || doc.querySelector('#ecDialogBody form')) return;
+        const candidate = [...doc.querySelectorAll('button, a, [role="button"], [data-location]')].find((element) =>
+          /dragoncall\s+summoning/i.test(element.textContent || element.getAttribute?.('aria-label') || element.getAttribute?.('title') || ''),
+        );
+        if (candidate) {
+          runtime.dragoncallAttempts += 1;
+          candidate.click?.();
+        } else runtime.dragoncallAttempts += 1;
+        if (runtime.dragoncallAttempts >= 15 && runtime.moduleStates.gacha?.state !== 'done') {
+          runtime.moduleStates.gacha = { state: 'done', message: 'Dragoncall Summoning is not available.' };
+        }
+      }
+
+      function tick() {
+        if (runtime.stopped) return;
+        const visit = command();
+        if (!visit) {
+          runtime.visitId = '';
+          delete win.__veyraManagedEvent;
+          return;
+        }
+        if (visit.visitId !== runtime.visitId) configureManagedMode(visit);
+        if (visit.phase === 'draining') {
+          publish('done', true, 'Event visit stopped at the scheduler deadline.', visit.visitId);
+          return;
+        }
+        openDragoncallIfNeeded();
+        evaluate(visit);
+      }
+
+      runtime.interval = win.setInterval(tick, 1_000);
+      tick();
+      return () => {
+        runtime.stopped = true;
+        win.clearInterval(runtime.interval);
+        if (win.__veyraManagedEvent?.routeId === routeId) delete win.__veyraManagedEvent;
+      };
+    }
+
+    function feature(routeId, eventNumber) {
+      return Object.freeze({
+        id: `${routeId}-worker`,
+        group: 'Event automation',
+        settings: [],
+        matches(url) {
+          return /\/event_(?:page|hunt)\.php\/?$/i.test(url.pathname) && url.searchParams.get('event') === eventNumber;
+        },
+        run(ctx) {
+          return createEventWorker(ctx, routeId);
+        },
+      });
+    }
+
+    module.exports = Object.freeze([
+      feature('dragonrealm', '13'),
+      feature('plague', '14'),
+    ]);
+  },
   "features/automation/index.js": function (module, exports, require) {
     'use strict';
 
@@ -7161,6 +7292,7 @@
     const { princeWorkerFeature } = require('./prince-worker');
     const { shadowbridgeWorkerFeature } = require('./shadowbridge-worker');
     const { feature: shadowcollectionWorkerFeature } = require('./shadowcollection-worker');
+    const eventWorkerFeatures = require('./event-worker');
 
     module.exports = [
       bossWorkerFeature,
@@ -7171,6 +7303,7 @@
       princeWorkerFeature,
       crucibleWorkerFeature,
       cruciblePvpWatcherFeature,
+      ...eventWorkerFeatures,
     ];
   },
   "features/automation/prince-worker.js": function (module, exports, require) {
@@ -14659,6 +14792,7 @@
       },
       run(ctx) {
         const window = ctx.win;
+        window.__veyraEmbeddedEvents = true;
         const document = ctx.doc;
         const location = window.location;
         const Event = window.Event;
@@ -14668,6 +14802,8 @@
           if (page.pathname !== '/event_page.php' || page.searchParams.get('event') !== '13' || page.searchParams.get('map') !== '24') return;
           if (window.__dragoncallAutoPull) return;
           window.__dragoncallAutoPull = true;
+          const managed = window.__veyraManagedEvent?.routeId === 'dragonrealm' ? window.__veyraManagedEvent : null;
+          const embedded = window.__veyraEmbeddedEvents === true;
 
           const COST = 100, MAX_PULLS = 100, TIMEOUT = 30000;
           let user = 'unknown';
@@ -14712,7 +14848,7 @@
             }
             return Object.keys(items).length ? items : null;
           }
-          function setMessage(text) { message = text; render(); }
+          function setMessage(text) { message = text; render(); managed?.report?.('gacha', 'working', text); }
 
           const style = document.createElement('style');
           style.textContent = `
@@ -14734,6 +14870,7 @@
           root.id = 'dc-auto';
           root.innerHTML = `<header><strong>🐉 Dragoncall Coin Auto Pull</strong><button id="dc-fold" class="dc-muted" title="Minimieren">−</button></header><div class="dc-main"><div id="dc-summary"></div><div class="dc-actions"><button id="dc-start">▶ Start</button><button id="dc-stop" class="dc-danger" disabled>■ Stop</button><button id="dc-clear" class="dc-muted">Reset</button></div><div id="dc-message" class="dc-status"></div><div id="dc-loot" class="dc-grid"></div><p class="dc-small">Nur Dragoncall Coins · 100 pro Pull · Fortschritt wird lokal gespeichert. Tab während des Laufs geöffnet lassen.</p></div>`;
           document.body.appendChild(root);
+          if (managed || embedded) root.style.setProperty('display', 'none', 'important');
           const $ = id => root.querySelector('#' + id);
           $('dc-fold').onclick = () => { root.classList.toggle('dc-collapsed'); $('dc-fold').textContent = root.classList.contains('dc-collapsed') ? '+' : '−'; };
           $('dc-stop').onclick = () => { stop = true; setMessage('Stop angefordert. Der aktuelle Pull wird noch ausgewertet.'); };
@@ -14818,7 +14955,7 @@
                 const coins = balance();
                 if (!Number.isSafeInteger(coins)) throw Error('Dragoncall Coin-Kontostand nicht lesbar.');
                 const n = Math.min(MAX_PULLS, Math.floor(coins / COST));
-                if (n <= 0) { setMessage(`Fertig! Noch ${fmt(coins)} Coins übrig (zu wenig für einen Pull).`); break; }
+                if (n <= 0) { setMessage(`Fertig! Noch ${fmt(coins)} Coins übrig (zu wenig für einen Pull).`); managed?.report?.('gacha', 'done', `Dragoncall complete. ${fmt(coins)} Coins remain.`); break; }
                 setMessage(`Ziehe ${n}× mit Coins ... (${fmt(coins)} Coins verfügbar)`);
                 const {loot, images} = await doPull(n, coins);
                 // Erst nach bestätigtem Coin-Abzug und vollständig geparstem Ergebnis speichern.
@@ -14833,10 +14970,18 @@
                 await sleep(750); // Weniger aggressive Abfolge und Zeit für UI-Updates.
               }
               if (stop) setMessage('Gestoppt. Alle bestätigten Pulls sind gespeichert.');
-            } catch (err) { setMessage('⛔ Automatisch gestoppt: ' + (err?.message || String(err))); }
+            } catch (err) { setMessage('⛔ Automatisch gestoppt: ' + (err?.message || String(err))); managed?.report?.('gacha', 'error', err?.message || String(err)); }
             finally { running = false; render(); }
           };
           render();
+          if (managed?.settings?.gachaEnabled) {
+            managed.report?.('gacha', 'working', 'Opening Dragoncall Summoning…');
+            const autoStart = window.setInterval(() => {
+              if (running || !coinForm()) return;
+              window.clearInterval(autoStart);
+              $('dc-start').click();
+            }, 500);
+          }
       },
     });
   },
@@ -15745,6 +15890,9 @@
         let settings;
         try { settings = normalizeSettings(JSON.parse(win.localStorage.getItem(STORAGE_KEY) || 'null')); }
         catch { settings = normalizeSettings(null); }
+        const managed = win.__veyraManagedEvent?.routeId === 'dragonrealm' ? win.__veyraManagedEvent : null;
+        const embedded = win.__veyraEmbeddedEvents === true;
+        if (managed) settings = normalizeSettings({ ...settings, ...managed.settings, enabled: managed.settings.expeditionEnabled === true });
         const runtime = {
           busy: false,
           boot: initialBoot || null,
@@ -15800,8 +15948,9 @@
           if (!root.isConnected) doc.body?.appendChild(root);
           // Page view changes must not be able to carry these generic attributes
           // over to the userscript panel.
-          root.hidden = false;
-          root.style.removeProperty('display');
+          root.hidden = Boolean(managed || embedded);
+          if (managed || embedded) root.style.setProperty('display', 'none', 'important');
+          else root.style.removeProperty('display');
           root.style.removeProperty('visibility');
           root.style.removeProperty('opacity');
         }
@@ -15810,6 +15959,7 @@
           runtime.message = String(message || '');
           status.textContent = runtime.message;
           if (delay > 0) runtime.nextTickAt = Date.now() + delay;
+          managed?.report?.('expedition', 'working', runtime.message);
         }
 
         function clickExpeditionAction(text) {
@@ -15961,6 +16111,8 @@
           if (settings.enabled) void tick();
         });
         renderControls();
+        ensureUiMounted();
+        if (managed && settings.enabled) managed.report?.('expedition', 'working', 'Starting expedition automation…');
 
         function expeditionMode() {
           return normalizeExpeditionMode(runtime.boot?.dataset?.mode || page.searchParams.get('mode'));
@@ -16087,6 +16239,7 @@
 
         function returnToLodge(message) {
           setStatus(message, 10_000);
+          managed?.report?.('expedition', 'done', message);
           if (runtime.returning || !huntPage) return;
           runtime.returning = true;
           win.setTimeout(() => {
@@ -16169,11 +16322,19 @@
           if (!state.party) {
             syncSkillControls(null);
             runtime.partyId = 0;
-            if (!settings.autoStart) return setStatus('No active expedition. Automatic start is disabled.', 5_000);
+            if (!settings.autoStart) {
+              setStatus('No active expedition. Automatic start is disabled.', 5_000);
+              managed?.report?.('expedition', 'done', 'No active expedition. Automatic start is disabled.');
+              return;
+            }
             const remaining = Math.max(0, Number(state.profile?.limit || 0) - Number(state.profile?.entries || 0));
             if (runtime.boot.dataset.practice === '1') return setStatus('Practice mode is not automated.', 30_000);
             if (state.otherModeParty) return setStatus('A party exists in another expedition mode.', 10_000);
-            if (remaining <= 0) return setStatus('No expedition entries remain today.', 60_000);
+            if (remaining <= 0) {
+              setStatus('No expedition entries remain today.', 60_000);
+              managed?.report?.('expedition', 'done', 'No expedition entries remain today.');
+              return;
+            }
             if (!state.profile?.class) return perform('class', { class: settings.preferredClass }, `class:${settings.preferredClass}`, `Selecting ${settings.preferredClass}…`);
             return perform('create_private', {}, 'create-private', 'Creating a private expedition party…');
           }
@@ -16257,6 +16418,7 @@
         return /\/event_(?:page|hunt)\.php\/?$/i.test(url.pathname) && url.searchParams.get('event') === '13';
       },
       run(ctx) {
+        ctx.win.__veyraEmbeddedEvents = true;
         expeditionAuto.start(ctx.win);
       },
     });
@@ -16267,7 +16429,253 @@
     module.exports = Object.freeze([
       require('./expedition-auto'),
       require('./dragoncall-coin-auto'),
+      require('./plague-circuit-auto'),
     ]);
+  },
+  "features/event/plague-circuit-auto.js": function (module, exports, require) {
+    'use strict';
+
+    module.exports = Object.freeze({
+      id: 'plague-circuit-auto',
+      group: 'The Plague event',
+      settings: [],
+      matches(url) {
+        return /\/event_page\.php\/?$/i.test(url.pathname) && url.searchParams.get('event') === '14';
+      },
+      run(ctx) {
+        const window = ctx.win;
+        window.__veyraEmbeddedEvents = true;
+        const document = ctx.doc;
+        const location = window.location;
+        const MutationObserver = window.MutationObserver;
+        const confirm = window.confirm?.bind(window) || (() => false);
+        const fetch = window.fetch?.bind(window);
+        const page = new URL(location.href);
+          if (page.searchParams.get('event') !== '14' || window.__veyraPlagueCircuitAuto) return;
+          window.__veyraPlagueCircuitAuto = true;
+          const managed = window.__veyraManagedEvent?.routeId === 'plague' ? window.__veyraManagedEvent : null;
+          const embedded = window.__veyraEmbeddedEvents === true;
+
+          const wheelUrl = document.querySelector('#panels')?.dataset.wheelUrl;
+          if (!wheelUrl) {
+            managed?.report?.('roulette', 'done', 'The Venom Circuit is not available on this page.');
+            return;
+          }
+
+          const endpoint = new URL(wheelUrl, location.origin);
+          const number = value => Number(value || 0).toLocaleString('en-US');
+          const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+          let running = false;
+          let stopRequested = false;
+          let csrf = '';
+          let state = null;
+          let config = null;
+          let results = [];
+          let status = 'Ready. Start the circuit to use all captured rats.';
+
+          const style = document.createElement('style');
+          style.textContent = `
+            #vp-circuit-auto{position:fixed;z-index:2147483645;left:12px;bottom:12px;width:min(410px,calc(100vw - 24px));max-height:min(82vh,760px);display:flex;flex-direction:column;overflow:hidden;border:1px solid #718763;border-radius:14px;background:#101c17;color:#edf5df;box-shadow:0 16px 48px #000c;font:13px/1.4 system-ui,sans-serif}
+            #vp-circuit-auto *{box-sizing:border-box}#vp-circuit-auto header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 13px;background:#263a2d;border-bottom:1px solid #526653}
+            #vp-circuit-auto header strong{font-size:15px}#vp-circuit-auto button{border:1px solid #789067;border-radius:8px;background:#45653e;color:#fff;padding:8px 11px;font-weight:800;cursor:pointer}
+            #vp-circuit-auto button:hover:not(:disabled){filter:brightness(1.12)}#vp-circuit-auto button:disabled{opacity:.42;cursor:default}#vp-circuit-auto .vp-danger{background:#713e3e;border-color:#a15b5b}
+            #vp-circuit-auto .vp-muted{background:#29362e;border-color:#526653}#vp-circuit-auto .vp-body{padding:12px;overflow:auto}#vp-circuit-auto.vp-collapsed .vp-body{display:none}
+            #vp-circuit-auto .vp-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}#vp-circuit-auto .vp-stat{padding:7px;border:1px solid #405442;border-radius:8px;background:#17251d;text-align:center}
+            #vp-circuit-auto .vp-stat small,#vp-circuit-auto .vp-stat b{display:block}#vp-circuit-auto .vp-stat small{color:#afc2aa;font-size:10px;text-transform:uppercase}#vp-circuit-auto .vp-stat b{color:#dcff9a;font-size:17px}
+            #vp-circuit-auto .vp-actions{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}#vp-circuit-auto .vp-status{min-height:38px;margin:8px 0;color:#d4e5c7;white-space:pre-wrap;overflow-wrap:anywhere}
+            #vp-circuit-auto progress{display:block;width:100%;height:13px;accent-color:#a9dc73}#vp-circuit-auto .vp-loot{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}
+            #vp-circuit-auto .vp-item{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;gap:7px;min-width:0;padding:7px;border:1px solid #405442;border-radius:9px;background:#17251d}
+            #vp-circuit-auto .vp-item img{width:38px;height:38px;object-fit:contain}#vp-circuit-auto .vp-item span{min-width:0;font-size:11px;overflow-wrap:anywhere}#vp-circuit-auto .vp-item b{color:#dcff9a;font-size:14px}
+            #vp-circuit-auto details{margin-top:11px;border-top:1px solid #405442;padding-top:8px}#vp-circuit-auto summary{cursor:pointer;font-weight:800}#vp-circuit-auto ol{max-height:210px;margin:8px 0 0;padding-left:34px;overflow:auto;color:#cbd9c3}
+            #vp-circuit-auto .vp-note{display:block;margin-top:10px;color:#93a58e;font-size:10px}@media(max-width:520px){#vp-circuit-auto .vp-loot{grid-template-columns:1fr}}
+          `;
+          document.head.appendChild(style);
+
+          const root = document.createElement('section');
+          root.id = 'vp-circuit-auto';
+          root.innerHTML = `
+            <header><strong>🐀 Venom Circuit Auto</strong><button id="vp-fold" class="vp-muted" type="button" title="Collapse">−</button></header>
+            <div class="vp-body">
+              <div class="vp-summary">
+                <div class="vp-stat"><small>Rats left</small><b id="vp-rats">—</b></div>
+                <div class="vp-stat"><small>Pulls this run</small><b id="vp-pulls">0</b></div>
+                <div class="vp-stat"><small>Total pulls</small><b id="vp-total">—</b></div>
+              </div>
+              <div class="vp-actions"><button id="vp-start" type="button">▶ Use all rats</button><button id="vp-stop" class="vp-danger" type="button" disabled>■ Stop</button><button id="vp-clear" class="vp-muted" type="button">Clear results</button></div>
+              <progress id="vp-progress" max="1" value="0"></progress>
+              <div id="vp-status" class="vp-status"></div>
+              <div id="vp-loot" class="vp-loot"></div>
+              <details id="vp-details"><summary>All pulls in order</summary><ol id="vp-order"></ol></details>
+              <small class="vp-note">Rat pulls only. No Gems are used and milestone parcels are not opened. Animation is bypassed entirely.</small>
+            </div>`;
+          document.body.appendChild(root);
+          if (managed || embedded) root.style.setProperty('display', 'none', 'important');
+
+          const find = id => root.querySelector(`#${id}`);
+          const startButton = find('vp-start');
+          const stopButton = find('vp-stop');
+          const clearButton = find('vp-clear');
+          const progress = find('vp-progress');
+
+          function item(id) {
+            return config?.items?.[id] || config?.items?.[String(id)] || { name: `Item #${id}`, image: '' };
+          }
+
+          function render() {
+            find('vp-rats').textContent = state ? number(state.rats) : '—';
+            find('vp-pulls').textContent = number(results.length);
+            find('vp-total').textContent = state ? number(state.pulls) : '—';
+            find('vp-status').textContent = status;
+            startButton.disabled = running;
+            stopButton.disabled = !running;
+            clearButton.disabled = running || results.length === 0;
+
+            const counts = new Map();
+            for (const id of results) counts.set(String(id), (counts.get(String(id)) || 0) + 1);
+            const loot = find('vp-loot');
+            loot.replaceChildren();
+            for (const [id, count] of [...counts].sort((left, right) => right[1] - left[1] || item(left[0]).name.localeCompare(item(right[0]).name))) {
+              const data = item(id);
+              const card = document.createElement('div');
+              card.className = 'vp-item';
+              if (data.image) {
+                const image = document.createElement('img');
+                image.src = new URL(data.image, location.origin).href;
+                image.alt = '';
+                image.loading = 'lazy';
+                card.appendChild(image);
+              } else {
+                card.appendChild(document.createElement('span'));
+              }
+              const label = document.createElement('span');
+              label.textContent = data.name;
+              const quantity = document.createElement('b');
+              quantity.textContent = `×${number(count)}`;
+              card.append(label, quantity);
+              loot.appendChild(card);
+            }
+
+            const order = find('vp-order');
+            order.replaceChildren();
+            results.forEach((id, index) => {
+              const row = document.createElement('li');
+              row.textContent = `${index + 1}. ${item(id).name}`;
+              order.appendChild(row);
+            });
+          }
+
+          function sync(payload) {
+            if (payload.config) config = payload.config;
+            if (payload.csrf) csrf = payload.csrf;
+            if (payload.state) state = payload.state;
+          }
+
+          async function loadState() {
+            const response = await fetch(endpoint, { cache: 'no-store', credentials: 'same-origin' });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) throw new Error(payload.message || 'The Venom Circuit is unavailable.');
+            sync(payload);
+          }
+
+          async function pull(quantity) {
+            const body = new URLSearchParams({ csrf, version: state.v, action: 'rat' });
+            if (quantity > 1) body.set('quantity', String(quantity));
+            const response = await fetch(endpoint, { method: 'POST', body, credentials: 'same-origin' });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) throw new Error(payload.message || 'The pull could not be completed.');
+            sync(payload);
+            if (!Array.isArray(payload.result) || payload.result.length !== quantity) {
+              throw new Error(`The server confirmed the pull but returned ${payload.result?.length || 0} of ${quantity} rewards.`);
+            }
+            results.push(...payload.result);
+          }
+
+          function updateNativeDisplay() {
+            const wallet = document.querySelector('#reward-wheel .rw-wallet');
+            if (wallet && state) wallet.textContent = `${state.rats} rats  ·  ${state.gems} Gems`;
+            const total = document.querySelector('#reward-wheel .rw-lead strong');
+            if (total && state) total.textContent = state.pulls;
+            const purse = document.querySelector('#rat-purse');
+            if (purse && state) purse.textContent = `Your purse: ${state.rats} captured rats`;
+          }
+
+          async function runAll() {
+            if (running) return;
+            running = true;
+            stopRequested = false;
+            results = [];
+            let planned = 0;
+            try {
+              status = 'Loading current rat balance…';
+              render();
+              await loadState();
+              const price = Math.max(1, Number(config?.price || 1));
+              planned = Math.floor(Number(state.rats || 0) / price);
+              progress.max = Math.max(1, planned);
+              progress.value = 0;
+              if (planned === 0) {
+                status = `No rats available for a pull. ${number(state.rats)} rat${state.rats === 1 ? '' : 's'} left.`;
+                managed?.report?.('roulette', 'done', status);
+                return;
+              }
+              if (!managed && !confirm(`Use all ${number(state.rats)} captured rats for ${number(planned)} Venom Circuit pulls?`)) {
+                status = 'Cancelled. No rats were used.';
+                return;
+              }
+
+              while (!stopRequested && Number(state.rats || 0) >= price) {
+                const remainingPulls = Math.floor(Number(state.rats) / price);
+                const quantity = remainingPulls >= 10 ? 10 : 1;
+                status = `Pulling without animation… ${number(results.length)} of ${number(planned)} complete.`;
+                render();
+                await pull(quantity);
+                progress.value = results.length;
+                updateNativeDisplay();
+                render();
+                await sleep(80);
+              }
+              status = stopRequested
+                ? `Stopped after ${number(results.length)} pulls. ${number(state.rats)} rats remain.`
+                : `Complete: ${number(results.length)} rewards collected. No usable rats remain.`;
+              if (!stopRequested) managed?.report?.('roulette', 'done', status);
+            } catch (error) {
+              status = `Stopped: ${error.message}`;
+              managed?.report?.('roulette', 'error', status);
+              try { await loadState(); updateNativeDisplay(); } catch (_) {}
+            } finally {
+              running = false;
+              render();
+            }
+          }
+
+          find('vp-fold').addEventListener('click', () => {
+            root.classList.toggle('vp-collapsed');
+            find('vp-fold').textContent = root.classList.contains('vp-collapsed') ? '+' : '−';
+          });
+          startButton.addEventListener('click', runAll);
+          stopButton.addEventListener('click', () => {
+            stopRequested = true;
+            status = 'Stop requested. The current request will still be collected.';
+            render();
+          });
+          clearButton.addEventListener('click', () => {
+            results = [];
+            progress.value = 0;
+            status = 'Results cleared.';
+            render();
+          });
+
+          render();
+          loadState().then(() => render()).catch(error => {
+            status = error.message;
+            render();
+          });
+          if (managed?.settings?.rouletteEnabled) {
+            managed.report?.('roulette', 'working', 'Starting the Venom Circuit…');
+            runAll();
+          }
+      },
+    });
   },
   "features/general/adventurers-guild-layout.js": function (module, exports, require) {
     'use strict';
@@ -29011,6 +29419,110 @@
       renderSettings,
     });
   },
+  "routes/dragonrealm.js": function (module, exports, require) {
+    'use strict';
+
+    const CLASSES = Object.freeze(['', 'tank', 'warrior', 'mage', 'archer', 'assassin', 'healer']);
+    const POWERS = Object.freeze(['deep_reserves', 'sharpened_instinct', 'steadfast']);
+
+    function integer(value, fallback, min, max) {
+      const parsed = Math.round(Number(value));
+      return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+    }
+
+    function normalizeSettings(value) {
+      const npcCount = integer(value?.npcCount, 9, 0, 9);
+      const counts = {};
+      const npcClasses = Array.from({ length: npcCount }, (_, index) => {
+        const selected = String(value?.npcClasses?.[index] || '').toLowerCase();
+        if (!CLASSES.includes(selected) || !selected || (counts[selected] || 0) >= 2) return '';
+        counts[selected] = (counts[selected] || 0) + 1;
+        return selected;
+      });
+      const preferredClass = String(value?.preferredClass || 'mage').toLowerCase();
+      const preferredPower = String(value?.preferredPower || 'sharpened_instinct').toLowerCase();
+      return {
+        expeditionEnabled: value?.expeditionEnabled === true,
+        gachaEnabled: value?.gachaEnabled === true,
+        autoStart: value?.autoStart !== false,
+        fillWithNpcs: value?.fillWithNpcs !== false,
+        npcCount,
+        npcClasses,
+        preferredClass: CLASSES.includes(preferredClass) && preferredClass ? preferredClass : 'mage',
+        preferredPower: POWERS.includes(preferredPower) ? preferredPower : 'sharpened_instinct',
+        routeChoice: value?.routeChoice === 'right' ? 'right' : 'left',
+        claimRareLoot: value?.claimRareLoot !== false,
+        autoRescue: value?.autoRescue !== false,
+        disabledSkills: value?.disabledSkills && typeof value.disabledSkills === 'object' ? value.disabledSkills : {},
+      };
+    }
+
+    function addSelect(ctx, id, label, value, options, onChange) {
+      const row = ctx.make('div', { className: ctx.cls('setting') });
+      const inputId = `${ctx.idPrefix}-${id}`;
+      const title = ctx.make('label', { text: label });
+      title.setAttribute?.('for', inputId);
+      const select = ctx.make('select', { id: inputId, className: ctx.cls('input') });
+      for (const option of options) {
+        const element = ctx.make('option', { text: option.label });
+        element.value = option.value;
+        select.appendChild(element);
+      }
+      select.value = String(value ?? '');
+      select.addEventListener('change', () => {
+        const shown = onChange(select.value);
+        if (shown !== undefined) select.value = String(shown);
+      });
+      row.append(title, select);
+      ctx.container.appendChild(row);
+    }
+
+    const classOptions = CLASSES.map((value) => ({
+      value,
+      label: value ? value[0].toUpperCase() + value.slice(1) : 'Automatic',
+    }));
+
+    module.exports = Object.freeze({
+      id: 'dragonrealm',
+      label: 'Dragon Realm',
+      menuGroup: 'events',
+      path: '/event_page.php?event=13&map=24&hunt=1&tab=expeditions',
+      defaultEnabled: false,
+      defaultLoopMinutes: 30,
+      maxVisitMs: 2 * 60 * 60_000,
+      initialDelayMs: 30_000,
+      showPotions: false,
+      matchesUrl(url) {
+        return /\/event_(?:page|hunt)\.php\/?$/i.test(url.pathname) && url.searchParams.get('event') === '13';
+      },
+      createDefaultSettings: normalizeSettings,
+      normalizeSettings,
+      renderSettings(ctx) {
+        const updateBoolean = (key) => (checked) => {
+          ctx.settings = ctx.updateSettings((settings) => { settings[key] = checked; });
+        };
+        ctx.addSectionTitle('Dragoncall Gacha');
+        ctx.addCheckbox({ id: 'gacha', label: 'Use all Dragoncall Coins', checked: ctx.settings.gachaEnabled, onChange: updateBoolean('gachaEnabled') });
+        ctx.addSectionTitle('Private expeditions');
+        ctx.addCheckbox({ id: 'expedition', label: 'Run private expeditions', checked: ctx.settings.expeditionEnabled, onChange: updateBoolean('expeditionEnabled') });
+        ctx.addCheckbox({ id: 'auto-start', label: 'Create and start private expeditions automatically', checked: ctx.settings.autoStart, onChange: updateBoolean('autoStart') });
+        ctx.addCheckbox({ id: 'npcs', label: 'Add NPC companions', checked: ctx.settings.fillWithNpcs, onChange: updateBoolean('fillWithNpcs') });
+        const npcCount = ctx.addTextInput({ id: 'npc-count', label: 'Number of NPCs', value: ctx.settings.npcCount, type: 'number', inputMode: 'numeric', onChange(value) { ctx.settings = ctx.updateSettings((settings) => { settings.npcCount = value; }); ctx.rerender(); return ctx.settings.npcCount; } });
+        npcCount.min = '0'; npcCount.max = '9'; npcCount.step = '1';
+        for (let index = 0; index < ctx.settings.npcCount; index += 1) {
+          addSelect(ctx, `npc-${index}`, `NPC ${index + 1} class`, ctx.settings.npcClasses[index], classOptions, (value) => {
+            ctx.settings = ctx.updateSettings((settings) => { const next = [...settings.npcClasses]; next[index] = value; settings.npcClasses = next; });
+            return ctx.settings.npcClasses[index];
+          });
+        }
+        addSelect(ctx, 'class', 'Preferred class', ctx.settings.preferredClass, classOptions.slice(1), (value) => { ctx.settings = ctx.updateSettings((settings) => { settings.preferredClass = value; }); return ctx.settings.preferredClass; });
+        addSelect(ctx, 'route', 'Preferred route', ctx.settings.routeChoice, [{ value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }], (value) => { ctx.settings = ctx.updateSettings((settings) => { settings.routeChoice = value; }); return ctx.settings.routeChoice; });
+        addSelect(ctx, 'power', 'Preferred power', ctx.settings.preferredPower, [{ value: 'deep_reserves', label: 'Deep Reserves' }, { value: 'sharpened_instinct', label: 'Sharpened Instinct' }, { value: 'steadfast', label: 'Steadfast' }], (value) => { ctx.settings = ctx.updateSettings((settings) => { settings.preferredPower = value; }); return ctx.settings.preferredPower; });
+        ctx.addCheckbox({ id: 'loot', label: 'Claim contested rare drops', checked: ctx.settings.claimRareLoot, onChange: updateBoolean('claimRareLoot') });
+        ctx.addCheckbox({ id: 'rescue', label: 'Rescue fallen party members', checked: ctx.settings.autoRescue, onChange: updateBoolean('autoRescue') });
+      },
+    });
+  },
   "routes/eventmobs.js": function (module, exports, require) {
     'use strict';
 
@@ -29094,6 +29606,8 @@
     const prince = require('./prince');
     const wave3 = require('./wave3');
     const shadowcollection = require('./shadowcollection');
+    const dragonrealm = require('./dragonrealm');
+    const plague = require('./plague');
 
     const ROUTE_LIST = Object.freeze([
       pvp,
@@ -29105,6 +29619,8 @@
       ...(buildProfile.includeShadowbridge ? [shadowbridge] : []),
       prince,
       crucible,
+      dragonrealm,
+      plague,
     ]);
     const ROUTES = Object.freeze(Object.fromEntries(ROUTE_LIST.map((route) => [route.id, route])));
     const ROUTE_IDS = Object.freeze(ROUTE_LIST.map((route) => route.id));
@@ -29464,6 +29980,41 @@
           ctx,
           OLYMPUS_DOMAINS.map((domain) => ({ title: domain.label, monsters: domain.monsters })),
         );
+      },
+    });
+  },
+  "routes/plague.js": function (module, exports, require) {
+    'use strict';
+
+    function normalizeSettings(value) {
+      return { rouletteEnabled: value?.rouletteEnabled === true };
+    }
+
+    module.exports = Object.freeze({
+      id: 'plague',
+      label: 'The Plague',
+      menuGroup: 'events',
+      path: '/event_page.php?event=14',
+      defaultEnabled: false,
+      defaultLoopMinutes: 30,
+      maxVisitMs: 30 * 60_000,
+      initialDelayMs: 30_000,
+      showPotions: false,
+      matchesUrl(url) {
+        return /\/event_page\.php\/?$/i.test(url.pathname) && url.searchParams.get('event') === '14';
+      },
+      createDefaultSettings: normalizeSettings,
+      normalizeSettings,
+      renderSettings(ctx) {
+        ctx.addSectionTitle('Venom Circuit');
+        ctx.addCheckbox({
+          id: 'roulette',
+          label: 'Use all captured rats (roulette)',
+          checked: ctx.settings.rouletteEnabled,
+          onChange(checked) {
+            ctx.settings = ctx.updateSettings((settings) => { settings.rouletteEnabled = checked; });
+          },
+        });
       },
     });
   },
@@ -32031,6 +32582,14 @@
       }
       .${UI_ID}__section-title:first-child { margin-top: 0; }
       .${UI_ID}__routes { display: grid; gap: 8px; }
+      .${UI_ID}__event-group, .${UI_ID}__event-item {
+        border: 1px solid #2f324d; border-radius: 11px; background: #1d1f2c; overflow: hidden;
+      }
+      .${UI_ID}__event-group > summary, .${UI_ID}__event-item > summary {
+        padding: 11px; color: #f4f5ff; font-weight: 800; cursor: pointer; list-style-position: inside;
+      }
+      .${UI_ID}__event-group > .${UI_ID}__routes { padding: 0 8px 8px; }
+      .${UI_ID}__event-item > .${UI_ID}__route { margin: 0 8px 8px; border-radius: 9px; }
       .${UI_ID}__route {
         display: grid; grid-template-columns: minmax(0,1fr) auto;
         gap: 9px 12px; align-items: center; padding: 11px;
@@ -32323,6 +32882,9 @@
             }).loopMinutes;
           },
         });
+
+        const route = getRoute(ctx.routeId);
+        if (route?.showPotions === false) return;
 
         for (const type of Object.values(POTION_TYPES)) {
           const group = make('div', { className: cls('setting') });
@@ -32703,12 +33265,29 @@
         status.setAttribute?.('aria-live', 'polite');
 
         const routeList = make('div', { className: cls('routes') });
-        for (const route of ROUTE_LIST) routeList.appendChild(buildRouteRow(route));
+        const eventRoutes = ROUTE_LIST.filter((route) => route.menuGroup === 'events');
+        for (const route of ROUTE_LIST.filter((candidate) => candidate.menuGroup !== 'events')) {
+          routeList.appendChild(buildRouteRow(route));
+        }
 
         body.appendChild(topRow);
         body.appendChild(status);
         body.appendChild(make('div', { className: cls('section-title'), text: 'Pages' }));
         body.appendChild(routeList);
+        if (eventRoutes.length) {
+          body.appendChild(make('div', { className: cls('section-title'), text: 'Events' }));
+          const eventGroup = make('details', { className: cls('event-group') });
+          eventGroup.appendChild(make('summary', { text: 'Events' }));
+          const eventList = make('div', { className: cls('routes') });
+          for (const route of eventRoutes) {
+            const eventItem = make('details', { className: cls('event-item') });
+            eventItem.appendChild(make('summary', { text: route.label }));
+            eventItem.appendChild(buildRouteRow(route));
+            eventList.appendChild(eventItem);
+          }
+          eventGroup.appendChild(eventList);
+          body.appendChild(eventGroup);
+        }
         body.appendChild(make('div', { className: cls('section-title'), text: 'Combat' }));
         const attackList = make('div', { className: cls('routes') });
         attackList.appendChild(buildAttackRow());

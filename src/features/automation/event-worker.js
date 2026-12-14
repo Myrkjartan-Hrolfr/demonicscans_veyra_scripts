@@ -1,0 +1,129 @@
+'use strict';
+
+const { COMMAND_KEY, normalizeVisit, publishWorkerStatus } = require('../../core/protocol');
+const { CONFIG_KEY, normalizeConfig } = require('../../scheduler/config');
+
+const EXPEDITION_SETTINGS_KEY = 'veyra:expedition-auto:settings:v1';
+
+function createEventWorker(ctx, routeId) {
+  const { win, doc, store } = ctx;
+  const runtime = { interval: 0, visitId: '', moduleStates: {}, stopped: false, dragoncallAttempts: 0 };
+
+  function command() {
+    const value = normalizeVisit(store.read(COMMAND_KEY), () => true);
+    return value?.taskId === routeId ? value : null;
+  }
+
+  function publish(state, safeToLeave, message, visitId = runtime.visitId) {
+    publishWorkerStatus(store, routeId, { visitId, workerId: `${routeId}-event-worker`, state, safeToLeave, message });
+  }
+
+  function settings() {
+    return normalizeConfig(store.read(CONFIG_KEY)).routes[routeId]?.settings || {};
+  }
+
+  function selectedModules(value) {
+    if (routeId === 'dragonrealm') {
+      return [value.expeditionEnabled && 'expedition', value.gachaEnabled && 'gacha'].filter(Boolean);
+    }
+    return value.rouletteEnabled ? ['roulette'] : [];
+  }
+
+  function configureManagedMode(visit) {
+    const value = settings();
+    runtime.visitId = visit.visitId;
+    runtime.moduleStates = {};
+    runtime.dragoncallAttempts = 0;
+    if (routeId === 'dragonrealm') {
+      try {
+        const previous = JSON.parse(win.localStorage.getItem(EXPEDITION_SETTINGS_KEY) || 'null') || {};
+        win.localStorage.setItem(EXPEDITION_SETTINGS_KEY, JSON.stringify({ ...previous, ...value, enabled: value.expeditionEnabled === true, collapsed: true }));
+      } catch {}
+    }
+    win.__veyraManagedEvent = {
+      routeId,
+      visitId: visit.visitId,
+      settings: value,
+      report(moduleId, state, message) {
+        if (runtime.visitId !== visit.visitId) return;
+        runtime.moduleStates[moduleId] = { state, message: String(message || '') };
+        evaluate(visit, value);
+      },
+    };
+  }
+
+  function evaluate(visit, value = settings()) {
+    const modules = selectedModules(value);
+    if (!modules.length) {
+      publish('done', true, 'No event automation is enabled.', visit.visitId);
+      return;
+    }
+    const states = modules.map((id) => runtime.moduleStates[id]);
+    const active = states.find((entry) => entry && entry.state === 'working');
+    if (active) return publish('working', false, active.message || 'Event automation is working…', visit.visitId);
+    if (states.every((entry) => entry && ['done', 'error'].includes(entry.state))) {
+      const failures = states.filter((entry) => entry.state === 'error');
+      const message = failures.length ? failures.map((entry) => entry.message).join(' · ') : 'Event automation completed.';
+      return publish(failures.length ? 'error' : 'done', true, message, visit.visitId);
+    }
+    publish('working', false, 'Preparing event automation…', visit.visitId);
+  }
+
+  function openDragoncallIfNeeded() {
+    if (routeId !== 'dragonrealm' || !settings().gachaEnabled || doc.querySelector('#ecDialogBody form')) return;
+    const candidate = [...doc.querySelectorAll('button, a, [role="button"], [data-location]')].find((element) =>
+      /dragoncall\s+summoning/i.test(element.textContent || element.getAttribute?.('aria-label') || element.getAttribute?.('title') || ''),
+    );
+    if (candidate) {
+      runtime.dragoncallAttempts += 1;
+      candidate.click?.();
+    } else runtime.dragoncallAttempts += 1;
+    if (runtime.dragoncallAttempts >= 15 && runtime.moduleStates.gacha?.state !== 'done') {
+      runtime.moduleStates.gacha = { state: 'done', message: 'Dragoncall Summoning is not available.' };
+    }
+  }
+
+  function tick() {
+    if (runtime.stopped) return;
+    const visit = command();
+    if (!visit) {
+      runtime.visitId = '';
+      delete win.__veyraManagedEvent;
+      return;
+    }
+    if (visit.visitId !== runtime.visitId) configureManagedMode(visit);
+    if (visit.phase === 'draining') {
+      publish('done', true, 'Event visit stopped at the scheduler deadline.', visit.visitId);
+      return;
+    }
+    openDragoncallIfNeeded();
+    evaluate(visit);
+  }
+
+  runtime.interval = win.setInterval(tick, 1_000);
+  tick();
+  return () => {
+    runtime.stopped = true;
+    win.clearInterval(runtime.interval);
+    if (win.__veyraManagedEvent?.routeId === routeId) delete win.__veyraManagedEvent;
+  };
+}
+
+function feature(routeId, eventNumber) {
+  return Object.freeze({
+    id: `${routeId}-worker`,
+    group: 'Event automation',
+    settings: [],
+    matches(url) {
+      return /\/event_(?:page|hunt)\.php\/?$/i.test(url.pathname) && url.searchParams.get('event') === eventNumber;
+    },
+    run(ctx) {
+      return createEventWorker(ctx, routeId);
+    },
+  });
+}
+
+module.exports = Object.freeze([
+  feature('dragonrealm', '13'),
+  feature('plague', '14'),
+]);

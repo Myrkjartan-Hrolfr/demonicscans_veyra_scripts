@@ -15,9 +15,14 @@
   const page = new URL(location.href);
   if (page.searchParams.get('event') !== '14' || window.__veyraPlagueCircuitAuto) return;
   window.__veyraPlagueCircuitAuto = true;
+  const managed = window.__veyraManagedEvent?.routeId === 'plague' ? window.__veyraManagedEvent : null;
+  const embedded = window.__veyraEmbeddedEvents === true;
 
   const wheelUrl = document.querySelector('#panels')?.dataset.wheelUrl;
-  if (!wheelUrl) return;
+  if (!wheelUrl) {
+    managed?.report?.('roulette', 'done', 'The Venom Circuit is not available on this page.');
+    return;
+  }
 
   const endpoint = new URL(wheelUrl, location.origin);
   const number = value => Number(value || 0).toLocaleString('en-US');
@@ -66,6 +71,7 @@
       <small class="vp-note">Rat pulls only. No Gems are used and milestone parcels are not opened. Animation is bypassed entirely.</small>
     </div>`;
   document.body.appendChild(root);
+  if (managed || embedded) root.style.setProperty('display', 'none', 'important');
 
   const find = id => root.querySelector(`#${id}`);
   const startButton = find('vp-start');
@@ -171,9 +177,10 @@
       progress.value = 0;
       if (planned === 0) {
         status = `No rats available for a pull. ${number(state.rats)} rat${state.rats === 1 ? '' : 's'} left.`;
+        managed?.report?.('roulette', 'done', status);
         return;
       }
-      if (!confirm(`Use all ${number(state.rats)} captured rats for ${number(planned)} Venom Circuit pulls?`)) {
+      if (!managed && !confirm(`Use all ${number(state.rats)} captured rats for ${number(planned)} Venom Circuit pulls?`)) {
         status = 'Cancelled. No rats were used.';
         return;
       }
@@ -192,8 +199,10 @@
       status = stopRequested
         ? `Stopped after ${number(results.length)} pulls. ${number(state.rats)} rats remain.`
         : `Complete: ${number(results.length)} rewards collected. No usable rats remain.`;
+      if (!stopRequested) managed?.report?.('roulette', 'done', status);
     } catch (error) {
       status = `Stopped: ${error.message}`;
+      managed?.report?.('roulette', 'error', status);
       try { await loadState(); updateNativeDisplay(); } catch (_) {}
     } finally {
       running = false;
@@ -223,4 +232,8 @@
     status = error.message;
     render();
   });
+  if (managed?.settings?.rouletteEnabled) {
+    managed.report?.('roulette', 'working', 'Starting the Venom Circuit…');
+    runAll();
+  }
 })();

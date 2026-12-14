@@ -14,6 +14,8 @@
   if (page.pathname !== '/event_page.php' || page.searchParams.get('event') !== '13' || page.searchParams.get('map') !== '24') return;
   if (window.__dragoncallAutoPull) return;
   window.__dragoncallAutoPull = true;
+  const managed = window.__veyraManagedEvent?.routeId === 'dragonrealm' ? window.__veyraManagedEvent : null;
+  const embedded = window.__veyraEmbeddedEvents === true;
 
   const COST = 100, MAX_PULLS = 100, TIMEOUT = 30000;
   let user = 'unknown';
@@ -58,7 +60,7 @@
     }
     return Object.keys(items).length ? items : null;
   }
-  function setMessage(text) { message = text; render(); }
+  function setMessage(text) { message = text; render(); managed?.report?.('gacha', 'working', text); }
 
   const style = document.createElement('style');
   style.textContent = `
@@ -80,6 +82,7 @@
   root.id = 'dc-auto';
   root.innerHTML = `<header><strong>🐉 Dragoncall Coin Auto Pull</strong><button id="dc-fold" class="dc-muted" title="Minimieren">−</button></header><div class="dc-main"><div id="dc-summary"></div><div class="dc-actions"><button id="dc-start">▶ Start</button><button id="dc-stop" class="dc-danger" disabled>■ Stop</button><button id="dc-clear" class="dc-muted">Reset</button></div><div id="dc-message" class="dc-status"></div><div id="dc-loot" class="dc-grid"></div><p class="dc-small">Nur Dragoncall Coins · 100 pro Pull · Fortschritt wird lokal gespeichert. Tab während des Laufs geöffnet lassen.</p></div>`;
   document.body.appendChild(root);
+  if (managed || embedded) root.style.setProperty('display', 'none', 'important');
   const $ = id => root.querySelector('#' + id);
   $('dc-fold').onclick = () => { root.classList.toggle('dc-collapsed'); $('dc-fold').textContent = root.classList.contains('dc-collapsed') ? '+' : '−'; };
   $('dc-stop').onclick = () => { stop = true; setMessage('Stop angefordert. Der aktuelle Pull wird noch ausgewertet.'); };
@@ -164,7 +167,7 @@
         const coins = balance();
         if (!Number.isSafeInteger(coins)) throw Error('Dragoncall Coin-Kontostand nicht lesbar.');
         const n = Math.min(MAX_PULLS, Math.floor(coins / COST));
-        if (n <= 0) { setMessage(`Fertig! Noch ${fmt(coins)} Coins übrig (zu wenig für einen Pull).`); break; }
+        if (n <= 0) { setMessage(`Fertig! Noch ${fmt(coins)} Coins übrig (zu wenig für einen Pull).`); managed?.report?.('gacha', 'done', `Dragoncall complete. ${fmt(coins)} Coins remain.`); break; }
         setMessage(`Ziehe ${n}× mit Coins ... (${fmt(coins)} Coins verfügbar)`);
         const {loot, images} = await doPull(n, coins);
         // Erst nach bestätigtem Coin-Abzug und vollständig geparstem Ergebnis speichern.
@@ -179,8 +182,16 @@
         await sleep(750); // Weniger aggressive Abfolge und Zeit für UI-Updates.
       }
       if (stop) setMessage('Gestoppt. Alle bestätigten Pulls sind gespeichert.');
-    } catch (err) { setMessage('⛔ Automatisch gestoppt: ' + (err?.message || String(err))); }
+    } catch (err) { setMessage('⛔ Automatisch gestoppt: ' + (err?.message || String(err))); managed?.report?.('gacha', 'error', err?.message || String(err)); }
     finally { running = false; render(); }
   };
   render();
+  if (managed?.settings?.gachaEnabled) {
+    managed.report?.('gacha', 'working', 'Opening Dragoncall Summoning…');
+    const autoStart = window.setInterval(() => {
+      if (running || !coinForm()) return;
+      window.clearInterval(autoStart);
+      $('dc-start').click();
+    }, 500);
+  }
 })();

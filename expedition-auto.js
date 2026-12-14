@@ -919,6 +919,9 @@
     let settings;
     try { settings = normalizeSettings(JSON.parse(win.localStorage.getItem(STORAGE_KEY) || 'null')); }
     catch { settings = normalizeSettings(null); }
+    const managed = win.__veyraManagedEvent?.routeId === 'dragonrealm' ? win.__veyraManagedEvent : null;
+    const embedded = win.__veyraEmbeddedEvents === true;
+    if (managed) settings = normalizeSettings({ ...settings, ...managed.settings, enabled: managed.settings.expeditionEnabled === true });
     const runtime = {
       busy: false,
       boot: initialBoot || null,
@@ -974,8 +977,9 @@
       if (!root.isConnected) doc.body?.appendChild(root);
       // Page view changes must not be able to carry these generic attributes
       // over to the userscript panel.
-      root.hidden = false;
-      root.style.removeProperty('display');
+      root.hidden = Boolean(managed || embedded);
+      if (managed || embedded) root.style.setProperty('display', 'none', 'important');
+      else root.style.removeProperty('display');
       root.style.removeProperty('visibility');
       root.style.removeProperty('opacity');
     }
@@ -984,6 +988,7 @@
       runtime.message = String(message || '');
       status.textContent = runtime.message;
       if (delay > 0) runtime.nextTickAt = Date.now() + delay;
+      managed?.report?.('expedition', 'working', runtime.message);
     }
 
     function clickExpeditionAction(text) {
@@ -1135,6 +1140,8 @@
       if (settings.enabled) void tick();
     });
     renderControls();
+    ensureUiMounted();
+    if (managed && settings.enabled) managed.report?.('expedition', 'working', 'Starting expedition automation…');
 
     function expeditionMode() {
       return normalizeExpeditionMode(runtime.boot?.dataset?.mode || page.searchParams.get('mode'));
@@ -1261,6 +1268,7 @@
 
     function returnToLodge(message) {
       setStatus(message, 10_000);
+      managed?.report?.('expedition', 'done', message);
       if (runtime.returning || !huntPage) return;
       runtime.returning = true;
       win.setTimeout(() => {
@@ -1343,11 +1351,19 @@
       if (!state.party) {
         syncSkillControls(null);
         runtime.partyId = 0;
-        if (!settings.autoStart) return setStatus('No active expedition. Automatic start is disabled.', 5_000);
+        if (!settings.autoStart) {
+          setStatus('No active expedition. Automatic start is disabled.', 5_000);
+          managed?.report?.('expedition', 'done', 'No active expedition. Automatic start is disabled.');
+          return;
+        }
         const remaining = Math.max(0, Number(state.profile?.limit || 0) - Number(state.profile?.entries || 0));
         if (runtime.boot.dataset.practice === '1') return setStatus('Practice mode is not automated.', 30_000);
         if (state.otherModeParty) return setStatus('A party exists in another expedition mode.', 10_000);
-        if (remaining <= 0) return setStatus('No expedition entries remain today.', 60_000);
+        if (remaining <= 0) {
+          setStatus('No expedition entries remain today.', 60_000);
+          managed?.report?.('expedition', 'done', 'No expedition entries remain today.');
+          return;
+        }
         if (!state.profile?.class) return perform('class', { class: settings.preferredClass }, `class:${settings.preferredClass}`, `Selecting ${settings.preferredClass}…`);
         return perform('create_private', {}, 'create-private', 'Creating a private expedition party…');
       }

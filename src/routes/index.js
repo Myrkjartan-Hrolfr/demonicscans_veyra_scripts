@@ -18,6 +18,8 @@ const shadowbridge = require('./shadowbridge');
 const prince = require('./prince');
 const wave3 = require('./wave3');
 const shadowcollection = require('./shadowcollection');
+const dragonrealm = require('./dragonrealm');
+const plague = require('./plague');
 
 const ROUTE_LIST = Object.freeze([
   pvp,
@@ -29,6 +31,8 @@ const ROUTE_LIST = Object.freeze([
   ...(buildProfile.includeShadowbridge ? [shadowbridge] : []),
   prince,
   crucible,
+  dragonrealm,
+  plague,
 ]);
 const ROUTES = Object.freeze(Object.fromEntries(ROUTE_LIST.map((route) => [route.id, route])));
 const ROUTE_IDS = Object.freeze(ROUTE_LIST.map((route) => route.id));

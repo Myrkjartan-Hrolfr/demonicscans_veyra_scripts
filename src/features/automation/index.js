@@ -9,6 +9,7 @@ const { pvpWorkerFeature } = require('./pvp-worker');
 const { princeWorkerFeature } = require('./prince-worker');
 const { shadowbridgeWorkerFeature } = require('./shadowbridge-worker');
 const { feature: shadowcollectionWorkerFeature } = require('./shadowcollection-worker');
+const eventWorkerFeatures = require('./event-worker');
 
 module.exports = [
   bossWorkerFeature,
@@ -19,4 +20,5 @@ module.exports = [
   princeWorkerFeature,
   crucibleWorkerFeature,
   cruciblePvpWatcherFeature,
+  ...eventWorkerFeatures,
 ];

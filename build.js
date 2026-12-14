@@ -16,6 +16,8 @@ const EXPEDITION_AUTO_FILE = path.join(ROOT, 'expedition-auto.js');
 const EXPEDITION_AUTO_MODULE = 'features/event/expedition-auto.js';
 const DRAGONCALL_COIN_AUTO_FILE = path.join(ROOT, 'dragoncall-coin-auto.js');
 const DRAGONCALL_COIN_AUTO_MODULE = 'features/event/dragoncall-coin-auto.js';
+const PLAGUE_CIRCUIT_AUTO_FILE = path.join(ROOT, 'the-plague-circuit-auto.user.js');
+const PLAGUE_CIRCUIT_AUTO_MODULE = 'features/event/plague-circuit-auto.js';
 const BUILD_PROFILE_MODULE = 'build-profile.js';
 const ENTRY = 'main.js';
 const OUT_FILE = path.join(ROOT, 'dist', 'veyra_automation.user.js');
@@ -95,6 +97,7 @@ module.exports = Object.freeze({
     return /\\/event_(?:page|hunt)\\.php\\/?$/i.test(url.pathname) && url.searchParams.get('event') === '13';
   },
   run(ctx) {
+    ctx.win.__veyraEmbeddedEvents = true;
     expeditionAuto.start(ctx.win);
   },
 });`;
@@ -114,11 +117,37 @@ module.exports = Object.freeze({
   },
   run(ctx) {
     const window = ctx.win;
+    window.__veyraEmbeddedEvents = true;
     const document = ctx.doc;
     const location = window.location;
     const Event = window.Event;
     const MutationObserver = window.MutationObserver;
     const confirm = window.confirm?.bind(window) || (() => false);
+${indent(source, '    ')}
+  },
+});`;
+}
+
+function plagueCircuitAutoModuleSource() {
+  let source = stripUserscriptHeader(fs.readFileSync(PLAGUE_CIRCUIT_AUTO_FILE, 'utf8'));
+  source = source.replace(/^\(\(\) => \{\s*['"]use strict['"];?/, '').replace(/\}\)\(\);\s*$/, '').trim();
+  return `'use strict';
+
+module.exports = Object.freeze({
+  id: 'plague-circuit-auto',
+  group: 'The Plague event',
+  settings: [],
+  matches(url) {
+    return /\\/event_page\\.php\\/?$/i.test(url.pathname) && url.searchParams.get('event') === '14';
+  },
+  run(ctx) {
+    const window = ctx.win;
+    window.__veyraEmbeddedEvents = true;
+    const document = ctx.doc;
+    const location = window.location;
+    const MutationObserver = window.MutationObserver;
+    const confirm = window.confirm?.bind(window) || (() => false);
+    const fetch = window.fetch?.bind(window);
 ${indent(source, '    ')}
   },
 });`;
@@ -166,6 +195,7 @@ function buildBundle({ headerFile, outFile, profile }) {
     if (id === AUTO_BATTLE_EXTRAS_MODULE) source = autoBattleExtrasModuleSource();
     else if (id === EXPEDITION_AUTO_MODULE) source = expeditionAutoModuleSource();
     else if (id === DRAGONCALL_COIN_AUTO_MODULE) source = dragoncallCoinAutoModuleSource();
+    else if (id === PLAGUE_CIRCUIT_AUTO_MODULE) source = plagueCircuitAutoModuleSource();
     else if (id === BUILD_PROFILE_MODULE) {
       source = `'use strict';\n\nmodule.exports = Object.freeze(${JSON.stringify(profile)});`;
     } else source = fs.readFileSync(file, 'utf8').trimEnd();
