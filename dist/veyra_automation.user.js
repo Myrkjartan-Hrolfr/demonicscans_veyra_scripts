@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.13.7
+// @version      0.13.8
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -15986,6 +15986,7 @@
           skillSignature: '',
           rosterPartyId: 0,
           npcRosterFilled: false,
+          npcRosterCycles: 0,
         };
 
         function save() {
@@ -16281,8 +16282,12 @@
             if (runtime.rosterPartyId !== Number(party.id)) {
               runtime.rosterPartyId = Number(party.id);
               runtime.npcRosterFilled = false;
+              runtime.npcRosterCycles = 0;
             }
-            if (members.length >= maximum) runtime.npcRosterFilled = true;
+            if (members.length >= maximum && !runtime.npcRosterFilled) {
+              runtime.npcRosterFilled = true;
+              runtime.npcRosterCycles += 1;
+            }
             if (creator && settings.fillWithNpcs && !runtime.npcRosterFilled && members.length < maximum) {
               return perform(
                 'npc_fill',
@@ -16293,15 +16298,6 @@
             }
             if (creator && settings.fillWithNpcs) {
               const plan = npcRosterPlan(settings, members);
-              if (Object.keys(plan.missing).length) {
-                const missing = Object.entries(plan.missing).map(([name, count]) => `${count}× ${name}`).join(', ');
-                const message = `The full NPC roster did not contain the requested composition (missing ${missing}). Automation stopped before departure.`;
-                settings.enabled = false;
-                save();
-                setStatus(message);
-                managed?.report?.('expedition', 'error', message);
-                return;
-              }
               const unwanted = plan.remove[0];
               if (unwanted) {
                 const className = String(unwanted.CLASS_KEY || 'unknown');
@@ -16311,6 +16307,19 @@
                   `npc-remove:${party.id}:${unwanted.ID}`,
                   `Removing unwanted ${className} NPC…`,
                 );
+              }
+              if (Object.keys(plan.missing).length) {
+                const missing = Object.entries(plan.missing).map(([name, count]) => `${count}× ${name}`).join(', ');
+                if (runtime.npcRosterCycles >= 20) {
+                  const message = `Could not roll the requested NPC composition after ${runtime.npcRosterCycles} full rosters (still missing ${missing}). Automation stopped before departure.`;
+                  settings.enabled = false;
+                  save();
+                  setStatus(message);
+                  managed?.report?.('expedition', 'error', message);
+                  return;
+                }
+                runtime.npcRosterFilled = false;
+                return setStatus(`Refilling open places to find the missing NPC classes (${missing})…`, 1_000);
               }
               if (!plan.complete) {
                 const message = 'The selected NPC count could not be produced from the full roster. Automation stopped before departure.';
