@@ -12,7 +12,16 @@ const INDEPENDENT_ROUTE_CONFIG_KEYS = Object.freeze({
 
 function createEventWorker(ctx, routeId) {
   const { win, doc, store } = ctx;
-  const runtime = { interval: 0, visitId: '', moduleStates: {}, stopped: false, dragoncallAttempts: 0 };
+  const runtime = {
+    interval: 0,
+    visitId: '',
+    moduleStates: {},
+    stopped: false,
+    dragoncallAttempts: 0,
+    gachaWindowOpened: false,
+    expeditionWindowOpened: false,
+    settledAt: 0,
+  };
 
   function command() {
     const value = normalizeVisit(store.read(COMMAND_KEY), () => true);
@@ -44,6 +53,9 @@ function createEventWorker(ctx, routeId) {
     runtime.visitId = visit.visitId;
     runtime.moduleStates = {};
     runtime.dragoncallAttempts = 0;
+    runtime.gachaWindowOpened = false;
+    runtime.expeditionWindowOpened = false;
+    runtime.settledAt = 0;
     if (routeId === 'dragonrealm') {
       try {
         const previous = JSON.parse(win.localStorage.getItem(EXPEDITION_SETTINGS_KEY) || 'null') || {};
@@ -72,6 +84,18 @@ function createEventWorker(ctx, routeId) {
     const active = states.find((entry) => entry && entry.state === 'working');
     if (active) return publish('working', false, active.message || 'Event automation is working…', visit.visitId);
     if (states.every((entry) => entry && ['done', 'error'].includes(entry.state))) {
+      const requiredWindowMissing = routeId === 'dragonrealm' && (
+        (value.gachaEnabled && !runtime.gachaWindowOpened)
+        || (value.expeditionEnabled && !runtime.expeditionWindowOpened)
+      );
+      if (requiredWindowMissing) {
+        runtime.settledAt = 0;
+        return publish('working', false, 'Opening the selected Dragon Realm window…', visit.visitId);
+      }
+      if (!runtime.settledAt) runtime.settledAt = Date.now();
+      if (Date.now() - runtime.settledAt < 1_500) {
+        return publish('working', false, 'Finishing the Dragon Realm event visit…', visit.visitId);
+      }
       const failures = states.filter((entry) => entry.state === 'error');
       const message = failures.length ? failures.map((entry) => entry.message).join(' · ') : 'Event automation completed.';
       return publish(failures.length ? 'error' : 'done', true, message, visit.visitId);
@@ -80,6 +104,7 @@ function createEventWorker(ctx, routeId) {
   }
 
   function openDragoncallIfNeeded() {
+    if (doc.querySelector('#ecDialog[open]')) runtime.gachaWindowOpened = true;
     if (routeId !== 'dragonrealm' || !settings().gachaEnabled || doc.querySelector('#ecDialogBody form')) return;
     if (['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
     const candidate = [...doc.querySelectorAll('button, a, [role="button"], [data-location]')].find((element) =>
@@ -90,11 +115,13 @@ function createEventWorker(ctx, routeId) {
       candidate.click?.();
     } else runtime.dragoncallAttempts += 1;
     if (runtime.dragoncallAttempts >= 15 && runtime.moduleStates.gacha?.state !== 'done') {
+      runtime.gachaWindowOpened = true;
       runtime.moduleStates.gacha = { state: 'done', message: 'Dragoncall Summoning is not available.' };
     }
   }
 
   function openExpeditionsIfNeeded() {
+    if (doc.querySelector('iframe.hunt-frame')) runtime.expeditionWindowOpened = true;
     if (routeId !== 'dragonrealm' || !settings().expeditionEnabled) return;
     if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
     if (doc.querySelector('iframe.hunt-frame')) return;
