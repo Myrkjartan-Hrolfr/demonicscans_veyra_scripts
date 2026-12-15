@@ -98,7 +98,37 @@ module.exports = Object.freeze({
   },
   run(ctx) {
     ctx.win.__veyraEmbeddedEvents = true;
-    expeditionAuto.start(ctx.win);
+    const startFrame = (frame) => {
+      try {
+        const frameWin = frame?.contentWindow;
+        if (!frameWin?.document?.getElementById('huntBootstrap')) return false;
+        frameWin.__veyraEmbeddedEvents = true;
+        frameWin.__veyraManagedEvent = ctx.win.__veyraManagedEvent;
+        expeditionAuto.start(frameWin);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (/\\/event_hunt\\.php\\/?$/i.test(ctx.url.pathname)) {
+      expeditionAuto.start(ctx.win);
+      return;
+    }
+    const attach = () => {
+      const frame = ctx.doc.querySelector('iframe.hunt-frame');
+      if (!frame) return;
+      startFrame(frame);
+      if (!frame.__veyraExpeditionLoadBound) {
+        frame.__veyraExpeditionLoadBound = true;
+        frame.addEventListener('load', () => startFrame(frame));
+      }
+    };
+    attach();
+    const observer = typeof ctx.win.MutationObserver === 'function'
+      ? new ctx.win.MutationObserver(attach)
+      : null;
+    observer?.observe(ctx.doc.documentElement, { childList: true, subtree: true });
+    return () => observer?.disconnect();
   },
 });`;
 }
