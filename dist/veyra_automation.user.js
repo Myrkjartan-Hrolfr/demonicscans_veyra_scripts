@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.13.8
+// @version      0.13.9
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -16290,10 +16290,10 @@
             }
             if (creator && settings.fillWithNpcs && !runtime.npcRosterFilled && members.length < maximum) {
               return perform(
-                'npc_fill',
+                'npc_add',
                 { party: party.id },
-                `npc-fill:${party.id}:${members.length}`,
-                `Filling the party before selecting NPC classes (${members.length}/${maximum})…`,
+                `npc-add:${party.id}:${members.length}:${runtime.npcRosterCycles}`,
+                `Adding one NPC before selecting classes (${members.length}/${maximum})…`,
               );
             }
             if (creator && settings.fillWithNpcs) {
@@ -16319,7 +16319,7 @@
                   return;
                 }
                 runtime.npcRosterFilled = false;
-                return setStatus(`Refilling open places to find the missing NPC classes (${missing})…`, 1_000);
+                return setStatus(`Adding NPCs one at a time to find the missing classes (${missing})…`, 1_000);
               }
               if (!plan.complete) {
                 const message = 'The selected NPC count could not be produced from the full roster. Automation stopped before departure.';
