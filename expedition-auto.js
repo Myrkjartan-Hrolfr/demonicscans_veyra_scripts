@@ -936,6 +936,7 @@
       message: 'Ready.',
       combatActor: null,
       skillSignature: '',
+      expectedNpc: null,
     };
 
     function save() {
@@ -1228,12 +1229,37 @@
       const maximum = Number(runtime.catalog?.maxParty || 10);
       const creator = Number(party.creator) === userId();
       if (party.status === 'lobby') {
+        if (runtime.expectedNpc) {
+          const npcMembers = members.filter((member) => Number(member.IS_TEST) === 1);
+          if (npcMembers.length > runtime.expectedNpc.beforeCount) {
+            const added = npcMembers[npcMembers.length - 1];
+            const actualClass = String(added?.CLASS_KEY || '').toLowerCase();
+            const expectedClass = runtime.expectedNpc.className;
+            runtime.expectedNpc = null;
+            if (expectedClass && actualClass !== expectedClass) {
+              settings.enabled = false;
+              save();
+              const message = `NPC class mismatch: requested ${expectedClass}, but the server added ${actualClass || 'an unknown class'}. Automation stopped before adding more companions.`;
+              setStatus(message);
+              managed?.report?.('expedition', 'error', message);
+              return;
+            }
+          }
+        }
         if (creator && settings.fillWithNpcs && members.length < maximum) {
           const selection = nextNpcSelection(settings, members, userId(), maximum);
           if (selection.error) return setStatus(selection.error, 10_000);
           if (!selection.done) {
             const data = { party: party.id };
-            if (selection.className) data.class = selection.className;
+            if (selection.className) {
+              data.class = selection.className;
+              data.npc_class = selection.className;
+              data.class_key = selection.className;
+              runtime.expectedNpc = {
+                className: selection.className,
+                beforeCount: members.filter((member) => Number(member.IS_TEST) === 1).length,
+              };
+            }
             const label = selection.className || 'automatic class';
             return perform(
               'npc_add',

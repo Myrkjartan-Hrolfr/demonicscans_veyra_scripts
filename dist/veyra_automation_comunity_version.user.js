@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.13.3
+// @version      0.13.4
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7233,6 +7233,7 @@
 
       function openDragoncallIfNeeded() {
         if (routeId !== 'dragonrealm' || !settings().gachaEnabled || doc.querySelector('#ecDialogBody form')) return;
+        if (['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
         const candidate = [...doc.querySelectorAll('button, a, [role="button"], [data-location]')].find((element) =>
           /dragoncall\s+summoning/i.test(element.textContent || element.getAttribute?.('aria-label') || element.getAttribute?.('title') || ''),
         );
@@ -7243,6 +7244,13 @@
         if (runtime.dragoncallAttempts >= 15 && runtime.moduleStates.gacha?.state !== 'done') {
           runtime.moduleStates.gacha = { state: 'done', message: 'Dragoncall Summoning is not available.' };
         }
+      }
+
+      function openExpeditionsIfNeeded() {
+        if (routeId !== 'dragonrealm' || !settings().expeditionEnabled) return;
+        if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
+        if (doc.querySelector('iframe.hunt-frame')) return;
+        doc.getElementById('public-expeditions')?.click?.();
       }
 
       function tick() {
@@ -7259,6 +7267,7 @@
           return;
         }
         openDragoncallIfNeeded();
+        openExpeditionsIfNeeded();
         evaluate(visit);
       }
 
@@ -15917,6 +15926,7 @@
           message: 'Ready.',
           combatActor: null,
           skillSignature: '',
+          expectedNpc: null,
         };
 
         function save() {
@@ -16209,12 +16219,37 @@
           const maximum = Number(runtime.catalog?.maxParty || 10);
           const creator = Number(party.creator) === userId();
           if (party.status === 'lobby') {
+            if (runtime.expectedNpc) {
+              const npcMembers = members.filter((member) => Number(member.IS_TEST) === 1);
+              if (npcMembers.length > runtime.expectedNpc.beforeCount) {
+                const added = npcMembers[npcMembers.length - 1];
+                const actualClass = String(added?.CLASS_KEY || '').toLowerCase();
+                const expectedClass = runtime.expectedNpc.className;
+                runtime.expectedNpc = null;
+                if (expectedClass && actualClass !== expectedClass) {
+                  settings.enabled = false;
+                  save();
+                  const message = `NPC class mismatch: requested ${expectedClass}, but the server added ${actualClass || 'an unknown class'}. Automation stopped before adding more companions.`;
+                  setStatus(message);
+                  managed?.report?.('expedition', 'error', message);
+                  return;
+                }
+              }
+            }
             if (creator && settings.fillWithNpcs && members.length < maximum) {
               const selection = nextNpcSelection(settings, members, userId(), maximum);
               if (selection.error) return setStatus(selection.error, 10_000);
               if (!selection.done) {
                 const data = { party: party.id };
-                if (selection.className) data.class = selection.className;
+                if (selection.className) {
+                  data.class = selection.className;
+                  data.npc_class = selection.className;
+                  data.class_key = selection.className;
+                  runtime.expectedNpc = {
+                    className: selection.className,
+                    beforeCount: members.filter((member) => Number(member.IS_TEST) === 1).length,
+                  };
+                }
                 const label = selection.className || 'automatic class';
                 return perform(
                   'npc_add',

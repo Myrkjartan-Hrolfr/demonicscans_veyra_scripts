@@ -81,6 +81,7 @@ function createEventWorker(ctx, routeId) {
 
   function openDragoncallIfNeeded() {
     if (routeId !== 'dragonrealm' || !settings().gachaEnabled || doc.querySelector('#ecDialogBody form')) return;
+    if (['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
     const candidate = [...doc.querySelectorAll('button, a, [role="button"], [data-location]')].find((element) =>
       /dragoncall\s+summoning/i.test(element.textContent || element.getAttribute?.('aria-label') || element.getAttribute?.('title') || ''),
     );
@@ -91,6 +92,13 @@ function createEventWorker(ctx, routeId) {
     if (runtime.dragoncallAttempts >= 15 && runtime.moduleStates.gacha?.state !== 'done') {
       runtime.moduleStates.gacha = { state: 'done', message: 'Dragoncall Summoning is not available.' };
     }
+  }
+
+  function openExpeditionsIfNeeded() {
+    if (routeId !== 'dragonrealm' || !settings().expeditionEnabled) return;
+    if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
+    if (doc.querySelector('iframe.hunt-frame')) return;
+    doc.getElementById('public-expeditions')?.click?.();
   }
 
   function tick() {
@@ -107,6 +115,7 @@ function createEventWorker(ctx, routeId) {
       return;
     }
     openDragoncallIfNeeded();
+    openExpeditionsIfNeeded();
     evaluate(visit);
   }
 
