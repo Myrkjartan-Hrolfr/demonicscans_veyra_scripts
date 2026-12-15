@@ -79,6 +79,22 @@ test('expedition NPC selection respects the requested count and the two-per-clas
   });
 });
 
+test('full expedition NPC rosters are reduced to the configured class multiset', () => {
+  const settings = helpers.normalizeSettings({
+    npcCount: 4,
+    npcClasses: ['tank', 'mage', 'healer', 'mage'],
+  });
+  const classes = ['tank', 'warrior', 'mage', 'archer', 'assassin', 'healer', 'tank', 'warrior', 'mage'];
+  const members = [
+    { ID: 1, USER_ID: 7, IS_TEST: 0, CLASS_KEY: 'healer' },
+    ...classes.map((className, index) => ({ ID: index + 10, USER_ID: 0, IS_TEST: 1, CLASS_KEY: className })),
+  ];
+  const plan = helpers.npcRosterPlan(settings, members);
+  assert.equal(plan.complete, true);
+  assert.deepEqual(plan.keep.map((member) => member.CLASS_KEY), ['tank', 'mage', 'healer', 'mage']);
+  assert.deepEqual(plan.remove.map((member) => member.CLASS_KEY), ['warrior', 'archer', 'assassin', 'tank', 'warrior']);
+});
+
 test('the private expedition creator starts once every party member is ready', () => {
   const members = Array.from({ length: 5 }, (_, index) => ({
     USER_ID: index === 0 ? 7 : 0,

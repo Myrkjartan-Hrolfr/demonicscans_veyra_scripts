@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.13.5
+// @version      0.13.6
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -15128,6 +15128,37 @@
         return { done: false, className };
       }
 
+      function npcRosterPlan(settings, members) {
+        const npcs = (Array.isArray(members) ? members : []).filter((member) => Number(member?.IS_TEST) === 1);
+        const requested = Array.from(
+          { length: Math.max(0, Number(settings?.npcCount) || 0) },
+          (_, index) => String(settings?.npcClasses?.[index] || '').toLowerCase(),
+        );
+        const wanted = {};
+        let automaticSlots = 0;
+        for (const className of requested) {
+          if (!className) automaticSlots += 1;
+          else wanted[className] = (wanted[className] || 0) + 1;
+        }
+        const keptByClass = {};
+        const keep = [];
+        const unmatched = [];
+        for (const npc of npcs) {
+          const className = String(npc?.CLASS_KEY || '').toLowerCase();
+          if ((keptByClass[className] || 0) < (wanted[className] || 0)) {
+            keptByClass[className] = (keptByClass[className] || 0) + 1;
+            keep.push(npc);
+          } else unmatched.push(npc);
+        }
+        keep.push(...unmatched.splice(0, automaticSlots));
+        const missing = {};
+        for (const [className, count] of Object.entries(wanted)) {
+          const amount = count - (keptByClass[className] || 0);
+          if (amount > 0) missing[className] = amount;
+        }
+        return { keep, remove: unmatched, missing, complete: keep.length === requested.length && !Object.keys(missing).length };
+      }
+
       function readyPartyAction(party, catalog, userId) {
         const members = Array.isArray(party?.members) ? party.members : [];
         const own = members.find((member) => Number(member?.USER_ID) === Number(userId));
@@ -15953,7 +15984,8 @@
           message: 'Ready.',
           combatActor: null,
           skillSignature: '',
-          expectedNpc: null,
+          rosterPartyId: 0,
+          npcRosterFilled: false,
         };
 
         function save() {
@@ -16246,44 +16278,47 @@
           const maximum = Number(runtime.catalog?.maxParty || 10);
           const creator = Number(party.creator) === userId();
           if (party.status === 'lobby') {
-            if (runtime.expectedNpc) {
-              const npcMembers = members.filter((member) => Number(member.IS_TEST) === 1);
-              if (npcMembers.length > runtime.expectedNpc.beforeCount) {
-                const added = npcMembers[npcMembers.length - 1];
-                const actualClass = String(added?.CLASS_KEY || '').toLowerCase();
-                const expectedClass = runtime.expectedNpc.className;
-                runtime.expectedNpc = null;
-                if (expectedClass && actualClass !== expectedClass) {
-                  settings.enabled = false;
-                  save();
-                  const message = `NPC class mismatch: requested ${expectedClass}, but the server added ${actualClass || 'an unknown class'}. Automation stopped before adding more companions.`;
-                  setStatus(message);
-                  managed?.report?.('expedition', 'error', message);
-                  return;
-                }
-              }
+            if (runtime.rosterPartyId !== Number(party.id)) {
+              runtime.rosterPartyId = Number(party.id);
+              runtime.npcRosterFilled = false;
             }
-            if (creator && settings.fillWithNpcs && members.length < maximum) {
-              const selection = nextNpcSelection(settings, members, userId(), maximum);
-              if (selection.error) return setStatus(selection.error, 10_000);
-              if (!selection.done) {
-                const data = { party: party.id };
-                if (selection.className) {
-                  data.class = selection.className;
-                  data.npc_class = selection.className;
-                  data.class_key = selection.className;
-                  runtime.expectedNpc = {
-                    className: selection.className,
-                    beforeCount: members.filter((member) => Number(member.IS_TEST) === 1).length,
-                  };
-                }
-                const label = selection.className || 'automatic class';
+            if (members.length >= maximum) runtime.npcRosterFilled = true;
+            if (creator && settings.fillWithNpcs && !runtime.npcRosterFilled && members.length < maximum) {
+              return perform(
+                'npc_fill',
+                { party: party.id },
+                `npc-fill:${party.id}:${members.length}`,
+                `Filling the party before selecting NPC classes (${members.length}/${maximum})…`,
+              );
+            }
+            if (creator && settings.fillWithNpcs) {
+              const plan = npcRosterPlan(settings, members);
+              if (Object.keys(plan.missing).length) {
+                const missing = Object.entries(plan.missing).map(([name, count]) => `${count}× ${name}`).join(', ');
+                const message = `The full NPC roster did not contain the requested composition (missing ${missing}). Automation stopped before departure.`;
+                settings.enabled = false;
+                save();
+                setStatus(message);
+                managed?.report?.('expedition', 'error', message);
+                return;
+              }
+              const unwanted = plan.remove[0];
+              if (unwanted) {
+                const className = String(unwanted.CLASS_KEY || 'unknown');
                 return perform(
-                  'npc_add',
-                  data,
-                  `npc:${party.id}:${members.length}:${selection.className}`,
-                  `Adding NPC ${members.filter((member) => Number(member.IS_TEST) === 1).length + 1}/${settings.npcCount} (${label})…`,
+                  'npc_remove',
+                  { party: party.id, member: Number(unwanted.ID) },
+                  `npc-remove:${party.id}:${unwanted.ID}`,
+                  `Removing unwanted ${className} NPC…`,
                 );
+              }
+              if (!plan.complete) {
+                const message = 'The selected NPC count could not be produced from the full roster. Automation stopped before departure.';
+                settings.enabled = false;
+                save();
+                setStatus(message);
+                managed?.report?.('expedition', 'error', message);
+                return;
               }
             }
             if (creator && members.length >= minimum) {
@@ -16471,6 +16506,7 @@
           normalizeLodgeMap,
           normalizeSettings,
           nextNpcSelection,
+          npcRosterPlan,
           readyPartyAction,
           findButtonByText,
           needsControlResume,
