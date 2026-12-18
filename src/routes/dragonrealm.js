@@ -2,6 +2,7 @@
 
 const CLASSES = Object.freeze(['', 'tank', 'warrior', 'mage', 'archer', 'assassin', 'healer']);
 const POWERS = Object.freeze(['deep_reserves', 'sharpened_instinct', 'steadfast']);
+const CARAVAN_MOUNTS = Object.freeze(['foot', 'horse', 'buffalo']);
 
 function integer(value, fallback, min, max) {
   const parsed = Math.round(Number(value));
@@ -22,6 +23,8 @@ function normalizeSettings(value) {
   return {
     expeditionEnabled: value?.expeditionEnabled === true,
     gachaEnabled: value?.gachaEnabled === true,
+    caravanEnabled: value?.caravanEnabled === true,
+    caravanMount: CARAVAN_MOUNTS.includes(value?.caravanMount) ? value.caravanMount : 'buffalo',
     autoStart: value?.autoStart !== false,
     fillWithNpcs: value?.fillWithNpcs !== false,
     npcCount,
@@ -81,6 +84,13 @@ module.exports = Object.freeze({
     };
     ctx.addSectionTitle('Dragoncall Gacha');
     ctx.addCheckbox({ id: 'gacha', label: 'Use all Dragoncall Coins', checked: ctx.settings.gachaEnabled, onChange: updateBoolean('gachaEnabled') });
+    ctx.addSectionTitle('Trade caravan');
+    ctx.addCheckbox({ id: 'caravan', label: 'Run a profitable trade caravan', checked: ctx.settings.caravanEnabled, onChange: updateBoolean('caravanEnabled') });
+    addSelect(ctx, 'caravan-mount', 'Mount', ctx.settings.caravanMount, [
+      { value: 'foot', label: 'Travel on foot' },
+      { value: 'horse', label: 'Sanctuary Riding Horse' },
+      { value: 'buffalo', label: 'Sanctuary Pack Buffalo' },
+    ], (value) => { ctx.settings = ctx.updateSettings((settings) => { settings.caravanMount = value; }); return ctx.settings.caravanMount; });
     ctx.addSectionTitle('Private expeditions');
     ctx.addCheckbox({ id: 'expedition', label: 'Run private expeditions', checked: ctx.settings.expeditionEnabled, onChange: updateBoolean('expeditionEnabled') });
     ctx.addCheckbox({ id: 'auto-start', label: 'Create and start private expeditions automatically', checked: ctx.settings.autoStart, onChange: updateBoolean('autoStart') });

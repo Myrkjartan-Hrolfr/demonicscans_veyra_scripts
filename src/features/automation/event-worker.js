@@ -19,6 +19,8 @@ function createEventWorker(ctx, routeId) {
     stopped: false,
     dragoncallAttempts: 0,
     gachaWindowOpened: false,
+    caravanWindowOpened: false,
+    caravanRetryAt: 0,
     expeditionWindowOpened: false,
     settledAt: 0,
   };
@@ -28,8 +30,16 @@ function createEventWorker(ctx, routeId) {
     return value?.taskId === routeId ? value : null;
   }
 
-  function publish(state, safeToLeave, message, visitId = runtime.visitId) {
-    publishWorkerStatus(store, routeId, { visitId, workerId: `${routeId}-event-worker`, state, safeToLeave, message });
+  function publish(state, safeToLeave, message, visitId = runtime.visitId, hint = null) {
+    publishWorkerStatus(store, routeId, {
+      visitId,
+      workerId: `${routeId}-event-worker`,
+      state,
+      safeToLeave,
+      message,
+      retryAt: hint?.retryAt || 0,
+      note: hint?.note || '',
+    });
   }
 
   function settings() {
@@ -43,7 +53,7 @@ function createEventWorker(ctx, routeId) {
 
   function selectedModules(value) {
     if (routeId === 'dragonrealm') {
-      return [value.expeditionEnabled && 'expedition', value.gachaEnabled && 'gacha'].filter(Boolean);
+      return [value.expeditionEnabled && 'expedition', value.gachaEnabled && 'gacha', value.caravanEnabled && 'caravan'].filter(Boolean);
     }
     return value.rouletteEnabled ? ['roulette'] : [];
   }
@@ -54,6 +64,8 @@ function createEventWorker(ctx, routeId) {
     runtime.moduleStates = {};
     runtime.dragoncallAttempts = 0;
     runtime.gachaWindowOpened = false;
+    runtime.caravanWindowOpened = false;
+    runtime.caravanRetryAt = 0;
     runtime.expeditionWindowOpened = false;
     runtime.settledAt = 0;
     if (routeId === 'dragonrealm') {
@@ -66,9 +78,10 @@ function createEventWorker(ctx, routeId) {
       routeId,
       visitId: visit.visitId,
       settings: value,
-      report(moduleId, state, message) {
+      report(moduleId, state, message, details = null) {
         if (runtime.visitId !== visit.visitId) return;
         runtime.moduleStates[moduleId] = { state, message: String(message || '') };
+        if (moduleId === 'caravan') runtime.caravanRetryAt = Number(details?.retryAt) || 0;
         evaluate(visit, value);
       },
     };
@@ -86,6 +99,7 @@ function createEventWorker(ctx, routeId) {
     if (states.every((entry) => entry && ['done', 'error'].includes(entry.state))) {
       const requiredWindowMissing = routeId === 'dragonrealm' && (
         (value.gachaEnabled && !runtime.gachaWindowOpened)
+        || (value.caravanEnabled && !runtime.caravanWindowOpened)
         || (value.expeditionEnabled && !runtime.expeditionWindowOpened)
       );
       if (requiredWindowMissing) {
@@ -98,7 +112,11 @@ function createEventWorker(ctx, routeId) {
       }
       const failures = states.filter((entry) => entry.state === 'error');
       const message = failures.length ? failures.map((entry) => entry.message).join(' · ') : 'Event automation completed.';
-      return publish(failures.length ? 'error' : 'done', true, message, visit.visitId);
+      const retryAt = runtime.caravanRetryAt > Date.now() ? runtime.caravanRetryAt : 0;
+      return publish(failures.length ? 'error' : 'done', true, message, visit.visitId, retryAt ? {
+        retryAt,
+        note: 'Second caravan becomes available',
+      } : null);
     }
     publish('working', false, 'Preparing event automation…', visit.visitId);
   }
@@ -124,8 +142,17 @@ function createEventWorker(ctx, routeId) {
     if (doc.querySelector('iframe.hunt-frame')) runtime.expeditionWindowOpened = true;
     if (routeId !== 'dragonrealm' || !settings().expeditionEnabled) return;
     if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
+    if (settings().caravanEnabled && !['done', 'error'].includes(runtime.moduleStates.caravan?.state)) return;
     if (doc.querySelector('iframe.hunt-frame')) return;
     doc.getElementById('public-expeditions')?.click?.();
+  }
+
+  function openCaravanIfNeeded() {
+    if (doc.querySelector('.sc-service.sc-view-caravan')) runtime.caravanWindowOpened = true;
+    if (routeId !== 'dragonrealm' || !settings().caravanEnabled) return;
+    if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
+    if (doc.querySelector('.sc-service.sc-view-caravan')) return;
+    doc.querySelector('[data-location="stables"]')?.click?.();
   }
 
   function tick() {
@@ -142,6 +169,7 @@ function createEventWorker(ctx, routeId) {
       return;
     }
     openDragoncallIfNeeded();
+    openCaravanIfNeeded();
     openExpeditionsIfNeeded();
     evaluate(visit);
   }
