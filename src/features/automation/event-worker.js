@@ -20,6 +20,7 @@ function createEventWorker(ctx, routeId) {
     dragoncallAttempts: 0,
     gachaWindowOpened: false,
     caravanWindowOpened: false,
+    caravanOpenAttempts: 0,
     caravanRetryAt: 0,
     expeditionWindowOpened: false,
     settledAt: 0,
@@ -65,6 +66,7 @@ function createEventWorker(ctx, routeId) {
     runtime.dragoncallAttempts = 0;
     runtime.gachaWindowOpened = false;
     runtime.caravanWindowOpened = false;
+    runtime.caravanOpenAttempts = 0;
     runtime.caravanRetryAt = 0;
     runtime.expeditionWindowOpened = false;
     runtime.settledAt = 0;
@@ -78,6 +80,9 @@ function createEventWorker(ctx, routeId) {
       routeId,
       visitId: visit.visitId,
       settings: value,
+      isModuleSettled(moduleId) {
+        return ['done', 'error'].includes(runtime.moduleStates[moduleId]?.state);
+      },
       report(moduleId, state, message, details = null) {
         if (runtime.visitId !== visit.visitId) return;
         runtime.moduleStates[moduleId] = { state, message: String(message || '') };
@@ -99,7 +104,7 @@ function createEventWorker(ctx, routeId) {
     if (states.every((entry) => entry && ['done', 'error'].includes(entry.state))) {
       const requiredWindowMissing = routeId === 'dragonrealm' && (
         (value.gachaEnabled && !runtime.gachaWindowOpened)
-        || (value.caravanEnabled && !runtime.caravanWindowOpened)
+        || (value.caravanEnabled && runtime.moduleStates.caravan?.state !== 'error' && !runtime.caravanWindowOpened)
         || (value.expeditionEnabled && !runtime.expeditionWindowOpened)
       );
       if (requiredWindowMissing) {
@@ -152,7 +157,26 @@ function createEventWorker(ctx, routeId) {
     if (routeId !== 'dragonrealm' || !settings().caravanEnabled) return;
     if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
     if (doc.querySelector('.sc-service.sc-view-caravan')) return;
-    doc.querySelector('[data-location="stables"]')?.click?.();
+    const gachaDialog = doc.querySelector('#ecDialog[open]');
+    if (gachaDialog) {
+      doc.getElementById('ecClose')?.click?.();
+      if (gachaDialog.open && typeof gachaDialog.close === 'function') gachaDialog.close();
+    }
+    const candidate = doc.querySelector('[data-location="stables"]');
+    if (candidate) {
+      runtime.caravanOpenAttempts += 1;
+      candidate.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      candidate.click?.();
+    } else {
+      doc.getElementById('location-list')?.click?.();
+      const choice = [...doc.querySelectorAll('.location-choice')].find((item) => /Stables\s*&\s*Caravans/i.test(item.textContent || ''));
+      choice?.click?.();
+      runtime.caravanOpenAttempts += 1;
+    }
+    if (runtime.caravanOpenAttempts >= 15 && !doc.querySelector('.sc-service.sc-view-caravan')) {
+      runtime.caravanWindowOpened = true;
+      runtime.moduleStates.caravan = { state: 'error', message: 'Stables & Caravans could not be opened.' };
+    }
   }
 
   function tick() {

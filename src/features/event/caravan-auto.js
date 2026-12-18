@@ -51,6 +51,7 @@ module.exports = Object.freeze({
     let stopped = false;
     let busyUntil = 0;
     let lastAction = '';
+    let openAttempts = 0;
 
     function managed() {
       const value = win.__veyraManagedEvent;
@@ -92,16 +93,30 @@ module.exports = Object.freeze({
     }
 
     function tick() {
-      if (stopped || !managed()) return;
+      const control = managed();
+      if (stopped || !control) return;
+      if (control.settings.gachaEnabled && !control.isModuleSettled?.('gacha')) return;
       const panel = doc.querySelector('.sc-service.sc-view-caravan');
       if (!panel) {
         const opener = doc.querySelector('[data-location="stables"]');
-        if (opener && Date.now() >= busyUntil) {
-          opener.click?.();
+        if (Date.now() >= busyUntil) {
+          const gachaDialog = doc.querySelector('#ecDialog[open]');
+          doc.getElementById('ecClose')?.click?.();
+          if (gachaDialog?.open && typeof gachaDialog.close === 'function') gachaDialog.close();
+          if (opener) {
+            opener.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            opener.click?.();
+          } else {
+            doc.getElementById('location-list')?.click?.();
+            [...doc.querySelectorAll('.location-choice')].find((item) => /Stables\s*&\s*Caravans/i.test(item.textContent || ''))?.click?.();
+          }
+          openAttempts += 1;
           busyUntil = Date.now() + 1_500;
         }
+        if (openAttempts >= 15) return report('error', 'Stables & Caravans could not be opened.');
         return report('working', 'Opening Stables & Caravans…');
       }
+      openAttempts = 0;
 
       if (panel.querySelector('.sc-journey') || /CARAVAN IN TRANSIT/i.test(panel.textContent || '')) {
         const state = saveDeparture(panel);
