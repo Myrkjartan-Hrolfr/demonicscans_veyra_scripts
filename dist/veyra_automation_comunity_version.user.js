@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.13.12
+// @version      0.13.13
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -29868,7 +29868,10 @@
       id: 'dragonrealm',
       label: 'Dragon Realm',
       menuGroup: 'events',
-      path: '/event_page.php?event=13&map=24&hunt=1&tab=expeditions',
+      // Always enter through the neutral map. Opening the expedition iframe via
+      // URL would cover the map before Gacha and the caravan can be opened,
+      // especially in mobile browsers.
+      path: '/event_page.php?event=13&map=24',
       defaultEnabled: false,
       defaultLoopMinutes: 30,
       maxVisitMs: 2 * 60 * 60_000,

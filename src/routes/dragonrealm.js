@@ -67,7 +67,10 @@ module.exports = Object.freeze({
   id: 'dragonrealm',
   label: 'Dragon Realm',
   menuGroup: 'events',
-  path: '/event_page.php?event=13&map=24&hunt=1&tab=expeditions',
+  // Always enter through the neutral map. Opening the expedition iframe via
+  // URL would cover the map before Gacha and the caravan can be opened,
+  // especially in mobile browsers.
+  path: '/event_page.php?event=13&map=24',
   defaultEnabled: false,
   defaultLoopMinutes: 30,
   maxVisitMs: 2 * 60 * 60_000,
