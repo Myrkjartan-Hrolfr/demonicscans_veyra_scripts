@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.13.13
+// @version      0.13.14
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7300,6 +7300,7 @@
         if (routeId !== 'dragonrealm' || !settings().expeditionEnabled) return;
         if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
         if (settings().caravanEnabled && !['done', 'error'].includes(runtime.moduleStates.caravan?.state)) return;
+        if (['done', 'error'].includes(runtime.moduleStates.expedition?.state)) return;
         if (doc.querySelector('iframe.hunt-frame')) return;
         doc.getElementById('public-expeditions')?.click?.();
       }
@@ -16596,6 +16597,19 @@
           }, 1_500);
         }
 
+        function closeEmbeddedExpedition() {
+          if (win.parent && win.parent !== win) {
+            win.parent.postMessage({ type: 'event-hunt-close', event: 13 }, win.location.origin);
+            return;
+          }
+          const dialog = doc.querySelector('#destination[open]');
+          const frame = dialog?.querySelector('iframe.hunt-frame');
+          if (!frame) return;
+          const close = dialog.querySelector('#close, [aria-label="Close"], [data-action="close"]');
+          if (close) close.click();
+          else if (typeof dialog.close === 'function') dialog.close();
+        }
+
         async function activeRun(state) {
           const party = state.party;
           const run = party.run;
@@ -16671,6 +16685,7 @@
             runtime.partyId = 0;
             if (!settings.autoStart) {
               setStatus('No active expedition. Automatic start is disabled.', 5_000);
+              closeEmbeddedExpedition();
               managed?.report?.('expedition', 'done', 'No active expedition. Automatic start is disabled.');
               return;
             }
@@ -16679,6 +16694,7 @@
             if (state.otherModeParty) return setStatus('A party exists in another expedition mode.', 10_000);
             if (remaining <= 0) {
               setStatus('No expedition entries remain today.', 60_000);
+              closeEmbeddedExpedition();
               managed?.report?.('expedition', 'done', 'No expedition entries remain today.');
               return;
             }

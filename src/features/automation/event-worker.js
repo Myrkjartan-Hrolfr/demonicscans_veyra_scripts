@@ -148,6 +148,7 @@ function createEventWorker(ctx, routeId) {
     if (routeId !== 'dragonrealm' || !settings().expeditionEnabled) return;
     if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
     if (settings().caravanEnabled && !['done', 'error'].includes(runtime.moduleStates.caravan?.state)) return;
+    if (['done', 'error'].includes(runtime.moduleStates.expedition?.state)) return;
     if (doc.querySelector('iframe.hunt-frame')) return;
     doc.getElementById('public-expeditions')?.click?.();
   }
