@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.0.1
+// @version      1.0.2
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -27,12 +27,22 @@
     costs: [...COSTS],
     potions: [],
     nextMode: 0,
+    delaySeconds: 6,
     collapsed: false,
   };
 
   let settings = load();
   let busy = false;
   let stopped = false;
+  let nextActionAt = 0;
+  let rejectedAttempts = 0;
+
+  class RetryLater extends Error {
+    constructor(message, delayMs) {
+      super(message);
+      this.delayMs = delayMs;
+    }
+  }
 
   function load() {
     try {
@@ -42,6 +52,7 @@
         costs: COSTS.filter((cost) => Array.isArray(saved.costs) ? saved.costs.includes(cost) : true),
         potions: Array.isArray(saved.potions) ? saved.potions.map(String) : [],
         nextMode: Math.max(0, Math.min(2, Number(saved.nextMode) || 0)),
+        delaySeconds: Math.max(1, Math.min(60, Number(saved.delaySeconds) || DEFAULTS.delaySeconds)),
         collapsed: saved.collapsed === true,
       };
     } catch { return { ...DEFAULTS, costs: [...DEFAULTS.costs], potions: [] }; }
@@ -78,14 +89,20 @@
 
   async function waitForSettled(before, timeout = 60_000) {
     const deadline = Date.now() + timeout;
+    const startedAt = Date.now();
+    let sawBusy = document.body.hasAttribute('aria-busy');
     while (!stopped && settings.running && Date.now() < deadline) {
       const note = document.getElementById('note')?.textContent || '';
       const actionNodeReplaced = before.actionNode && !before.actionNode.isConnected;
       const resourcesChanged = resource(2) !== before.stamina || resource(0) !== before.hp;
-      if (!document.body.hasAttribute('aria-busy') && (actionNodeReplaced || note !== before.note || resourcesChanged)) return true;
+      const requestFinished = !document.body.hasAttribute('aria-busy');
+      if (!requestFinished) sawBusy = true;
+      if (requestFinished && (actionNodeReplaced || resourcesChanged)) return 'confirmed';
+      if (requestFinished && note !== before.note && Date.now() - startedAt >= 300) return 'rejected';
+      if (requestFinished && sawBusy && Date.now() - startedAt >= 500) return 'rejected';
       await sleep(100);
     }
-    return false;
+    return 'timeout';
   }
 
   function setStatus(message, error = false) {
@@ -105,7 +122,7 @@
     await sleep(100);
     if (!click('#pop [data-go="drink"]')) throw Error('No Full HP Potion is available.');
     const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2), hp: resource(0) };
-    if (!await waitForSettled(before)) throw Error('HP potion confirmation timed out.');
+    if (await waitForSettled(before) !== 'confirmed') throw Error('HP potion was not confirmed.');
     if (resource(0) <= 0) throw Error('No Full HP Potion is available.');
   }
 
@@ -129,7 +146,7 @@
     if (!confirm || confirm.disabled) throw Error(`${name} could not be selected.`);
     const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2), hp: resource(0) };
     confirm.click();
-    if (!await waitForSettled(before)) throw Error('Stamina potion confirmation timed out.');
+    if (await waitForSettled(before) !== 'confirmed') throw Error('Stamina potion was not confirmed.');
     if (resource(2) <= before.stamina) throw Error(`${name} did not restore stamina.`);
   }
 
@@ -164,19 +181,32 @@
     };
     setStatus(`${mode.label}: attacking with ${cost.toLocaleString('en-US')} stamina…`);
     button.click();
-    if (!await waitForSettled(before)) throw Error('Attack confirmation timed out.');
+    const result = await waitForSettled(before);
+    if (result === 'rejected') {
+      const delay = Math.min(5 * 60_000, 30_000 * (2 ** Math.min(rejectedAttempts, 4)));
+      rejectedAttempts += 1;
+      throw new RetryLater(`Attack rejected by the server. Cooling down for ${Math.ceil(delay / 1000)} seconds…`, delay);
+    }
+    if (result !== 'confirmed') throw new RetryLater('Attack was not confirmed. Retrying in 30 seconds…', 30_000);
+    rejectedAttempts = 0;
     settings.nextMode = (settings.nextMode + 1) % MODES.length;
     save();
+    nextActionAt = Date.now() + settings.delaySeconds * 1000;
   }
 
   async function tick() {
-    if (busy || stopped || !settings.running) return;
+    if (busy || stopped || !settings.running || Date.now() < nextActionAt) return;
     busy = true;
     try {
       if (!document.querySelector('[data-go="attack"]')) throw Error('No active Tartarus fight was found.');
       if (resource(0) <= 0) await heal();
       else await attack();
     } catch (error) {
+      if (error instanceof RetryLater) {
+        nextActionAt = Date.now() + error.delayMs;
+        setStatus(error.message, true);
+        return;
+      }
       settings.running = false;
       save();
       renderRunning();
@@ -199,7 +229,7 @@
   panel.dataset.collapsed = String(settings.collapsed);
   const costs = COSTS.map((cost) => `<label><input type="checkbox" data-cost="${cost}"> ${cost.toLocaleString('en-US')} stamina</label>`).join('');
   const potions = potionNames().map((name) => `<label><input type="checkbox" data-potion="${name.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"> ${name}</label>`).join('');
-  panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. Attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.</p><div id="tta-status">Ready.</div></div>`;
+  panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. Attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
 
   function renderRunning() {
@@ -222,6 +252,11 @@
       settings.potions = [...panel.querySelectorAll('[data-potion]:checked')].map((item) => item.dataset.potion);
       save();
     });
+  });
+  panel.querySelector('#tta-delay').addEventListener('change', (event) => {
+    settings.delaySeconds = Math.max(1, Math.min(60, Number(event.currentTarget.value) || DEFAULTS.delaySeconds));
+    event.currentTarget.value = String(settings.delaySeconds);
+    save();
   });
   panel.querySelector('#tta-start').addEventListener('click', () => {
     settings.running = !settings.running;
