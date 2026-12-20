@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.5.0
+// @version      1.6.0
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -145,6 +145,13 @@
     const equipment = Number(split?.[1] || 0);
     const pets = Number(split?.[2] || 0);
     return pets >= equipment ? 'pets' : 'equipment';
+  }
+
+  function coeusPreference() {
+    const split = towerData().fights?.iapetus?.split || [];
+    const values = [Number(split[0] || 0), Number(split[1] || 0), Number(split[2] || 0)];
+    const strongest = values.indexOf(Math.max(...values));
+    return ['hero', 'equipment', 'pets'][strongest < 0 ? 0 : strongest];
   }
 
   async function heal() {
@@ -351,6 +358,20 @@
         attackLabel = target.querySelector('label')?.textContent?.trim() || 'Hyperion seal';
         await sleep(100);
       } else attackLabel = `Hyperion Heart · ${preferred === 'pets' ? 'Eclipse' : 'Daylight'}`;
+    } else if (TITAN === 'coeus') {
+      const preferred = coeusPreference();
+      const matchingSeal = { equipment: 0, pets: 1, hero: 2 }[preferred];
+      const priority = [matchingSeal, 3];
+      const targets = [...document.querySelectorAll('.rows [data-go^="part:"]')].filter((button) => !button.disabled);
+      const target = priority.map((index) => targets.find((button) => button.dataset.go === `part:${index}`)).find(Boolean);
+      if (target) {
+        target.click();
+        attackLabel = target.querySelector('label')?.textContent?.trim() || 'Coeus seal';
+        await sleep(100);
+      } else {
+        const order = document.querySelector('.ttMechanic')?.textContent?.split('›')[0]?.trim();
+        attackLabel = `Coeus Heart${order ? ` · ${order}` : ''}`;
+      }
     } else {
       throw Error(`Titan ${TITAN || 'unknown'} is not supported yet.`);
     }
@@ -452,6 +473,8 @@
         ? 'Crius: breaks Horn and Gauntlet, then enters the Heart and automatically fights every Blood Arena duel.'
         : TITAN === 'hyperion'
           ? `Hyperion: uses the ${hyperionPreference() === 'pets' ? 'pet/Eclipse' : 'equipment/Daylight'} strategy and breaks Solar Diadem plus the matching weak-phase Wing.`
+          : TITAN === 'coeus'
+            ? `Coeus: removes the order against ${coeusPreference()} damage, then breaks Command Tablet before entering the Heart.`
     : 'Iapetus: attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.';
   panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. ${mechanicNote}</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
