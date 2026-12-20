@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.3.0
+// @version      1.3.1
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -99,8 +99,11 @@
       const requestFinished = !document.body.hasAttribute('aria-busy');
       if (!requestFinished) sawBusy = true;
       if (requestFinished && (actionNodeReplaced || resourcesChanged)) return 'confirmed';
-      if (requestFinished && note !== before.note && Date.now() - startedAt >= 300) return 'rejected';
-      if (requestFinished && sawBusy && Date.now() - startedAt >= 500) return 'rejected';
+      // Tartarus clears aria-busy before some views (especially Crius duels)
+      // finish rebuilding. Only an explicit changed error message may reject
+      // quickly; otherwise allow the replacement DOM several seconds.
+      if (requestFinished && note !== before.note && /too many|rate|try again|unable|failed|error/i.test(note)) return 'rejected';
+      if (requestFinished && sawBusy && Date.now() - startedAt >= 5_000) return 'rejected';
       await sleep(100);
     }
     return 'timeout';
@@ -179,7 +182,8 @@
     const result = await waitForSettled(before);
     if (result !== 'confirmed') {
       const delay = result === 'rejected' ? 30_000 : 15_000;
-      throw new RetryLater(`Crius duel action was not confirmed. Retrying in ${delay / 1000} seconds…`, delay);
+      const reason = result === 'rejected' ? 'was rejected by the server' : 'timed out';
+      throw new RetryLater(`Crius duel action ${reason}. Retrying in ${delay / 1000} seconds…`, delay);
     }
     nextActionAt = Date.now() + settings.delaySeconds * 1000;
     return true;
