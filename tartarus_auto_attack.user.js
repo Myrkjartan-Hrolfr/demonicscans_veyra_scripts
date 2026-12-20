@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.3.3
+// @version      1.5.0
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -140,6 +140,13 @@
     return towerData().potions?.map((potion) => String(potion.name)) || [];
   }
 
+  function hyperionPreference() {
+    const split = towerData().fights?.iapetus?.split;
+    const equipment = Number(split?.[1] || 0);
+    const pets = Number(split?.[2] || 0);
+    return pets >= equipment ? 'pets' : 'equipment';
+  }
+
   async function heal() {
     setStatus('Using a Full HP Potion…');
     if (!click('[data-go="heal"]')) throw Error('Full HP Potion action is unavailable.');
@@ -225,6 +232,60 @@
     return true;
   }
 
+  async function enterHeartIfReady() {
+    if (document.querySelector('.heart-hp')) return false;
+    const broken = document.querySelectorAll('.progress i.shattered').length;
+    const heart = document.querySelector('[data-go="heart"]');
+    if (broken < 2 || !heart || heart.disabled) return false;
+    const before = {
+      note: document.getElementById('note')?.textContent || '',
+      stamina: resource(2),
+      hp: resource(0),
+      actionNode: heart,
+    };
+    setStatus(`Two seals are broken. Entering the ${TITAN} Heart…`);
+    heart.click();
+    await sleep(100);
+    const hyperionChoice = hyperionPreference() === 'pets' ? 'night' : 'day';
+    const enter = document.querySelector(`#pop [data-go="heartGo:${TITAN === 'hyperion' ? hyperionChoice : 'go'}"]`);
+    if (!enter || enter.disabled) throw Error('The Titan Heart could not be entered.');
+    enter.click();
+    const result = await waitForSettled(before);
+    if (result === 'conflict') {
+      reloadAfterConflict('Heart transition');
+      return true;
+    }
+    if (result !== 'confirmed') throw new RetryLater('Heart transition was not confirmed. Retrying in 30 seconds…', 30_000);
+    nextActionAt = Date.now() + settings.delaySeconds * 1000;
+    return true;
+  }
+
+  async function handleHyperionPhase() {
+    if (TITAN !== 'hyperion') return false;
+    const mechanic = document.querySelector('.ttMechanic');
+    const text = mechanic?.textContent || '';
+    const current = /Eclipse/i.test(text) ? 'pets' : /Daylight/i.test(text) ? 'equipment' : '';
+    const preferred = hyperionPreference();
+    const shift = mechanic?.querySelector('[data-go="shift"]');
+    if (!current || current === preferred || !shift || shift.disabled) return false;
+    const before = {
+      note: document.getElementById('note')?.textContent || '',
+      stamina: resource(2),
+      hp: resource(0),
+      actionNode: shift,
+    };
+    setStatus(`Switching Hyperion to ${preferred === 'pets' ? 'Eclipse' : 'Daylight'}…`);
+    shift.click();
+    const result = await waitForSettled(before);
+    if (result === 'conflict') {
+      reloadAfterConflict('Hyperion phase');
+      return true;
+    }
+    if (result !== 'confirmed') throw new RetryLater('Hyperion phase switch was not confirmed. Retrying in 15 seconds…', 15_000);
+    nextActionAt = Date.now() + settings.delaySeconds * 1000;
+    return true;
+  }
+
   async function attack() {
     let attackLabel = '';
     let tethysVent = false;
@@ -280,6 +341,16 @@
         attackLabel = target.querySelector('label')?.textContent?.trim() || 'Crius seal';
         await sleep(100);
       } else attackLabel = 'Crius Heart';
+    } else if (TITAN === 'hyperion') {
+      const preferred = hyperionPreference();
+      const priority = [0, preferred === 'pets' ? 1 : 2];
+      const targets = [...document.querySelectorAll('.rows [data-go^="part:"]')].filter((button) => !button.disabled);
+      const target = priority.map((index) => targets.find((button) => button.dataset.go === `part:${index}`)).find(Boolean);
+      if (target) {
+        target.click();
+        attackLabel = target.querySelector('label')?.textContent?.trim() || 'Hyperion seal';
+        await sleep(100);
+      } else attackLabel = `Hyperion Heart · ${preferred === 'pets' ? 'Eclipse' : 'Daylight'}`;
     } else {
       throw Error(`Titan ${TITAN || 'unknown'} is not supported yet.`);
     }
@@ -338,19 +409,9 @@
     try {
       if (TITAN === 'crius' && await handleCriusDuel()) return;
       if (TITAN === 'crius') criusRejectedSkills.clear();
+      if (await enterHeartIfReady()) return;
+      if (await handleHyperionPhase()) return;
       if (!document.querySelector('[data-go="attack"]')) {
-        const heart = document.querySelector('[data-go="heart"]');
-        if (heart && !heart.disabled) {
-          const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2), hp: resource(0), actionNode: heart };
-          heart.click();
-          await sleep(100);
-          const enter = document.querySelector('#pop [data-go="heartGo:go"]');
-          if (!enter || enter.disabled) throw Error('The Titan Heart could not be entered.');
-          enter.click();
-          if (await waitForSettled(before) !== 'confirmed') throw new RetryLater('Heart transition was not confirmed. Retrying in 30 seconds…', 30_000);
-          nextActionAt = Date.now() + settings.delaySeconds * 1000;
-          return;
-        }
         throw Error('No active Tartarus fight was found.');
       }
       if (resource(0) <= 0) await heal();
@@ -386,9 +447,11 @@
   const mechanicNote = TITAN === 'phoebe'
     ? 'Phoebe: always attacks a living moonlit seal or the moonlit Heart choice.'
     : TITAN === 'tethys'
-      ? 'Tethys: prioritizes Abyssal Crown → Tidal Lung → Iron Reef → Leviathan Gill and Vents automatically at 3+ Pressure.'
+      ? 'Tethys: breaks Abyssal Crown and Tidal Lung, then enters the Heart. Vents automatically at 3+ Pressure.'
       : TITAN === 'crius'
-        ? 'Crius: breaks Horn → Gauntlet → Shield → War Drum and automatically fights every Blood Arena duel.'
+        ? 'Crius: breaks Horn and Gauntlet, then enters the Heart and automatically fights every Blood Arena duel.'
+        : TITAN === 'hyperion'
+          ? `Hyperion: uses the ${hyperionPreference() === 'pets' ? 'pet/Eclipse' : 'equipment/Daylight'} strategy and breaks Solar Diadem plus the matching weak-phase Wing.`
     : 'Iapetus: attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.';
   panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. ${mechanicNote}</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
