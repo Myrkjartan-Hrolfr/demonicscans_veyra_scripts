@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.2.0
+// @version      1.3.0
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -151,6 +151,40 @@
     if (resource(2) <= before.stamina) throw Error(`${name} did not restore stamina.`);
   }
 
+  async function handleCriusDuel() {
+    const duel = document.querySelector('.ttDuel');
+    if (!duel) return false;
+    const enter = duel.querySelector('[data-go="duel:start"]');
+    let action = enter;
+    let label = 'Entering Blood Arena duel';
+    if (!action) {
+      const tokens = Number((duel.textContent?.match(/You:\s*[\d,]+\s+HP\s*·\s*([\d,]+)\s+tokens/i)?.[1] || '0').replaceAll(',', ''));
+      const skills = [...duel.querySelectorAll('[data-go^="duel:"]')].filter((button) => button.dataset.go !== 'duel:start' && !button.disabled);
+      action = skills.map((button, index) => ({
+        button,
+        index,
+        cost: Number((button.textContent?.match(/\(([\d,]+)\)\s*$/)?.[1] || '0').replaceAll(',', '')),
+      })).filter((entry) => entry.cost <= tokens).sort((left, right) => right.cost - left.cost || left.index - right.index)[0]?.button;
+      if (!action) throw Error(`No Crius duel skill is affordable with ${tokens} tokens.`);
+      label = `Blood Arena: ${action.textContent.trim()}`;
+    }
+    const before = {
+      note: document.getElementById('note')?.textContent || '',
+      stamina: resource(2),
+      hp: resource(0),
+      actionNode: action,
+    };
+    setStatus(`${label}…`);
+    action.click();
+    const result = await waitForSettled(before);
+    if (result !== 'confirmed') {
+      const delay = result === 'rejected' ? 30_000 : 15_000;
+      throw new RetryLater(`Crius duel action was not confirmed. Retrying in ${delay / 1000} seconds…`, delay);
+    }
+    nextActionAt = Date.now() + settings.delaySeconds * 1000;
+    return true;
+  }
+
   async function attack() {
     let attackLabel = '';
     let tethysVent = false;
@@ -197,6 +231,15 @@
         ? `Vent at Pressure ${pressure?.[1] || '?'}`
         : `Strike at Pressure ${pressure?.[1] || '0'}`;
       await sleep(100);
+    } else if (TITAN === 'crius') {
+      const priority = [0, 1, 2, 3];
+      const targets = [...document.querySelectorAll('.rows [data-go^="part:"]')].filter((button) => !button.disabled);
+      const target = priority.map((index) => targets.find((button) => button.dataset.go === `part:${index}`)).find(Boolean);
+      if (target) {
+        target.click();
+        attackLabel = target.querySelector('label')?.textContent?.trim() || 'Crius seal';
+        await sleep(100);
+      } else attackLabel = 'Crius Heart';
     } else {
       throw Error(`Titan ${TITAN || 'unknown'} is not supported yet.`);
     }
@@ -249,6 +292,7 @@
     if (busy || stopped || !settings.running || Date.now() < nextActionAt) return;
     busy = true;
     try {
+      if (TITAN === 'crius' && await handleCriusDuel()) return;
       if (!document.querySelector('[data-go="attack"]')) {
         const heart = document.querySelector('[data-go="heart"]');
         if (heart && !heart.disabled) {
@@ -298,6 +342,8 @@
     ? 'Phoebe: always attacks a living moonlit seal or the moonlit Heart choice.'
     : TITAN === 'tethys'
       ? 'Tethys: prioritizes Abyssal Crown → Tidal Lung → Iron Reef → Leviathan Gill and Vents automatically at 3+ Pressure.'
+      : TITAN === 'crius'
+        ? 'Crius: breaks Horn → Gauntlet → Shield → War Drum and automatically fights every Blood Arena duel.'
     : 'Iapetus: attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.';
   panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. ${mechanicNote}</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
