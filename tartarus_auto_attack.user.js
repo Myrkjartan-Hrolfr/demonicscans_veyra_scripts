@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.7.0
+// @version      1.8.0
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -299,7 +299,6 @@
   }
 
   async function handleThemisOath() {
-    if (TITAN !== 'themis') return false;
     const pledge = document.querySelector('[data-go="pledge"]');
     if (!pledge || pledge.disabled) return false;
     const oath = themisOath();
@@ -433,6 +432,20 @@
         attackLabel += appeal ? ' · Appeal' : ` · ${verdict.childNodes[0]?.textContent?.trim() || 'Verdict'}`;
         await sleep(100);
       }
+    } else if (TITAN === 'kronos') {
+      const preferred = coeusPreference();
+      const sourceSeal = { hero: 0, equipment: 3, pets: 2 }[preferred];
+      const priority = [...new Set([sourceSeal, 0, 1])];
+      const targets = [...document.querySelectorAll('.rows [data-go^="part:"]')].filter((button) => !button.disabled);
+      const target = priority.map((index) => targets.find((button) => button.dataset.go === `part:${index}`)).find(Boolean);
+      if (target) {
+        target.click();
+        attackLabel = target.querySelector('label')?.textContent?.trim() || 'Kronos seal';
+        await sleep(100);
+      } else {
+        const inherited = document.querySelector('.inherited h3')?.textContent?.trim();
+        attackLabel = inherited || 'Kronos Heart';
+      }
     } else {
       throw Error(`Titan ${TITAN || 'unknown'} is not supported yet.`);
     }
@@ -489,8 +502,8 @@
     if (busy || stopped || !settings.running || Date.now() < nextActionAt) return;
     busy = true;
     try {
-      if (TITAN === 'crius' && await handleCriusDuel()) return;
-      if (TITAN === 'crius') criusRejectedSkills.clear();
+      if (document.querySelector('.ttDuel') && await handleCriusDuel()) return;
+      if (!document.querySelector('.ttDuel')) criusRejectedSkills.clear();
       if (await handleThemisOath()) return;
       if (await enterHeartIfReady()) return;
       if (await handleHyperionPhase()) return;
@@ -539,6 +552,8 @@
             ? `Coeus: removes the order against ${coeusPreference()} damage, then breaks Command Tablet before entering the Heart.`
             : TITAN === 'themis'
               ? `Themis: takes the ${themisOath()} oath, breaks Golden Pan of Mercy and Blindfold of Law, appeals once, then accepts the milder Verdict.`
+              : TITAN === 'kronos'
+                ? `Kronos: lowers ${coeusPreference()} defense and general Heart defense, then handles inherited Crius duels and the inherited Themis oath automatically.`
     : 'Iapetus: attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.';
   panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. ${mechanicNote}</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
