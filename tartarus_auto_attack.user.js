@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.0.0
+// @version      1.0.1
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -76,11 +76,13 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  async function waitForSettled(before, timeout = 20_000) {
+  async function waitForSettled(before, timeout = 60_000) {
     const deadline = Date.now() + timeout;
     while (!stopped && settings.running && Date.now() < deadline) {
       const note = document.getElementById('note')?.textContent || '';
-      if (!document.body.hasAttribute('aria-busy') && (note !== before.note || resource(2) !== before.stamina)) return true;
+      const actionNodeReplaced = before.actionNode && !before.actionNode.isConnected;
+      const resourcesChanged = resource(2) !== before.stamina || resource(0) !== before.hp;
+      if (!document.body.hasAttribute('aria-busy') && (actionNodeReplaced || note !== before.note || resourcesChanged)) return true;
       await sleep(100);
     }
     return false;
@@ -102,7 +104,7 @@
     if (!click('[data-go="heal"]')) throw Error('Full HP Potion action is unavailable.');
     await sleep(100);
     if (!click('#pop [data-go="drink"]')) throw Error('No Full HP Potion is available.');
-    const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2) };
+    const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2), hp: resource(0) };
     if (!await waitForSettled(before)) throw Error('HP potion confirmation timed out.');
     if (resource(0) <= 0) throw Error('No Full HP Potion is available.');
   }
@@ -125,7 +127,7 @@
     await sleep(100);
     const confirm = document.querySelector('#pop [data-go^="consume:"]');
     if (!confirm || confirm.disabled) throw Error(`${name} could not be selected.`);
-    const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2) };
+    const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2), hp: resource(0) };
     confirm.click();
     if (!await waitForSettled(before)) throw Error('Stamina potion confirmation timed out.');
     if (resource(2) <= before.stamina) throw Error(`${name} did not restore stamina.`);
@@ -154,7 +156,12 @@
       if (resource(0) <= 0) return heal();
       throw Error('The selected Tartarus attack is currently unavailable.');
     }
-    const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2) };
+    const before = {
+      note: document.getElementById('note')?.textContent || '',
+      stamina: resource(2),
+      hp: resource(0),
+      actionNode: button,
+    };
     setStatus(`${mode.label}: attacking with ${cost.toLocaleString('en-US')} stamina…`);
     button.click();
     if (!await waitForSettled(before)) throw Error('Attack confirmation timed out.');
