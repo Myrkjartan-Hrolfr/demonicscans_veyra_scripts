@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.3.2
+// @version      1.3.3
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -38,6 +38,7 @@
   let nextActionAt = 0;
   let rejectedAttempts = 0;
   let lastConflictAt = 0;
+  const criusRejectedSkills = new Set();
 
   const nativeFetch = window.fetch.bind(window);
   window.fetch = (...args) => nativeFetch(...args).then((response) => {
@@ -181,13 +182,18 @@
     let label = 'Entering Blood Arena duel';
     if (!action) {
       const tokens = Number((duel.textContent?.match(/You:\s*[\d,]+\s+HP\s*·\s*([\d,]+)\s+tokens/i)?.[1] || '0').replaceAll(',', ''));
-      const skills = [...duel.querySelectorAll('[data-go^="duel:"]')].filter((button) => button.dataset.go !== 'duel:start' && !button.disabled);
+      const skills = [...duel.querySelectorAll('[data-go^="duel:"]')].filter((button) =>
+        button.dataset.go !== 'duel:start' && !button.disabled && !criusRejectedSkills.has(button.dataset.go),
+      );
       action = skills.map((button, index) => ({
         button,
         index,
         cost: Number((button.textContent?.match(/\(([\d,]+)\)\s*$/)?.[1] || '0').replaceAll(',', '')),
       })).filter((entry) => entry.cost <= tokens).sort((left, right) => right.cost - left.cost || left.index - right.index)[0]?.button;
-      if (!action) throw Error(`No Crius duel skill is affordable with ${tokens} tokens.`);
+      if (!action) {
+        criusRejectedSkills.clear();
+        throw new RetryLater(`No available Crius duel skill for ${tokens} tokens. Checking the turn again in 3 seconds…`, 3_000);
+      }
       label = `Blood Arena: ${action.textContent.trim()}`;
     }
     const before = {
@@ -200,7 +206,13 @@
     action.click();
     const result = await waitForSettled(before);
     if (result === 'conflict') {
-      reloadAfterConflict('Crius duel');
+      if (action.dataset.go === 'duel:start') {
+        reloadAfterConflict('Crius duel');
+        return true;
+      }
+      criusRejectedSkills.add(action.dataset.go);
+      nextActionAt = Date.now() + 1_000;
+      setStatus(`${action.textContent.trim()} is unavailable this turn. Trying the next affordable skill…`, true);
       return true;
     }
     if (result !== 'confirmed') {
@@ -208,6 +220,7 @@
       const reason = result === 'rejected' ? 'was rejected by the server' : 'timed out';
       throw new RetryLater(`Crius duel action ${reason}. Retrying in ${delay / 1000} seconds…`, delay);
     }
+    criusRejectedSkills.clear();
     nextActionAt = Date.now() + settings.delaySeconds * 1000;
     return true;
   }
@@ -324,6 +337,7 @@
     busy = true;
     try {
       if (TITAN === 'crius' && await handleCriusDuel()) return;
+      if (TITAN === 'crius') criusRejectedSkills.clear();
       if (!document.querySelector('[data-go="attack"]')) {
         const heart = document.querySelector('[data-go="heart"]');
         if (heart && !heart.disabled) {
