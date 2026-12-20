@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.6.0
+// @version      1.7.0
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -154,6 +154,11 @@
     return ['hero', 'equipment', 'pets'][strongest < 0 ? 0 : strongest];
   }
 
+  function themisOath() {
+    const preference = coeusPreference();
+    return { hero: 'sacrifice', equipment: 'solitude', pets: 'beasts' }[preference] || 'sacrifice';
+  }
+
   async function heal() {
     setStatus('Using a Full HP Potion…');
     if (!click('[data-go="heal"]')) throw Error('Full HP Potion action is unavailable.');
@@ -293,6 +298,33 @@
     return true;
   }
 
+  async function handleThemisOath() {
+    if (TITAN !== 'themis') return false;
+    const pledge = document.querySelector('[data-go="pledge"]');
+    if (!pledge || pledge.disabled) return false;
+    const oath = themisOath();
+    const before = {
+      note: document.getElementById('note')?.textContent || '',
+      stamina: resource(2),
+      hp: resource(0),
+      actionNode: pledge,
+    };
+    setStatus(`Taking the ${oath[0].toUpperCase()}${oath.slice(1)} oath…`);
+    pledge.click();
+    await sleep(100);
+    const choice = document.querySelector(`#pop [data-go="oath:${oath}"]`);
+    if (!choice || choice.disabled) throw Error('The selected Divine Oath is unavailable.');
+    choice.click();
+    const result = await waitForSettled(before);
+    if (result === 'conflict') {
+      reloadAfterConflict('Divine Oath');
+      return true;
+    }
+    if (result !== 'confirmed') throw new RetryLater('The Divine Oath was not confirmed. Retrying in 15 seconds…', 15_000);
+    nextActionAt = Date.now() + settings.delaySeconds * 1000;
+    return true;
+  }
+
   async function attack() {
     let attackLabel = '';
     let tethysVent = false;
@@ -372,6 +404,35 @@
         const order = document.querySelector('.ttMechanic')?.textContent?.split('›')[0]?.trim();
         attackLabel = `Coeus Heart${order ? ` · ${order}` : ''}`;
       }
+    } else if (TITAN === 'themis') {
+      // Mercy minimizes every Verdict penalty; Blindfold dismisses the first
+      // Verdict in the Heart. Together they make the automatic route robust.
+      const priority = [1, 0];
+      const targets = [...document.querySelectorAll('.rows [data-go^="part:"]')].filter((button) => !button.disabled);
+      const target = priority.map((index) => targets.find((button) => button.dataset.go === `part:${index}`)).find(Boolean);
+      if (target) {
+        target.click();
+        attackLabel = target.querySelector('label')?.textContent?.trim() || 'Themis seal';
+        await sleep(100);
+      } else attackLabel = 'Themis Heart';
+
+      const verdicts = [...document.querySelectorAll('.ttMechanic .ttPicks [data-go^="choose:"]')]
+        .filter((button) => !button.disabled);
+      if (verdicts.length) {
+        const appeal = verdicts.find((button) => button.dataset.go === 'choose:appeal');
+        const verdict = appeal || verdicts
+          .filter((button) => button.dataset.go !== 'choose:normal')
+          .map((button, index) => ({
+            button,
+            index,
+            penalty: Number(button.textContent?.match(/-(\d+)%/)?.[1] || Number.MAX_SAFE_INTEGER),
+          }))
+          .sort((left, right) => left.penalty - right.penalty || left.index - right.index)[0]?.button;
+        if (!verdict) throw Error('No Themis Verdict is available.');
+        verdict.click();
+        attackLabel += appeal ? ' · Appeal' : ` · ${verdict.childNodes[0]?.textContent?.trim() || 'Verdict'}`;
+        await sleep(100);
+      }
     } else {
       throw Error(`Titan ${TITAN || 'unknown'} is not supported yet.`);
     }
@@ -430,6 +491,7 @@
     try {
       if (TITAN === 'crius' && await handleCriusDuel()) return;
       if (TITAN === 'crius') criusRejectedSkills.clear();
+      if (await handleThemisOath()) return;
       if (await enterHeartIfReady()) return;
       if (await handleHyperionPhase()) return;
       if (!document.querySelector('[data-go="attack"]')) {
@@ -475,6 +537,8 @@
           ? `Hyperion: uses the ${hyperionPreference() === 'pets' ? 'pet/Eclipse' : 'equipment/Daylight'} strategy and breaks Solar Diadem plus the matching weak-phase Wing.`
           : TITAN === 'coeus'
             ? `Coeus: removes the order against ${coeusPreference()} damage, then breaks Command Tablet before entering the Heart.`
+            : TITAN === 'themis'
+              ? `Themis: takes the ${themisOath()} oath, breaks Golden Pan of Mercy and Blindfold of Law, appeals once, then accepts the milder Verdict.`
     : 'Iapetus: attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.';
   panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. ${mechanicNote}</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
