@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.3.1
+// @version      1.3.2
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -37,6 +37,16 @@
   let stopped = false;
   let nextActionAt = 0;
   let rejectedAttempts = 0;
+  let lastConflictAt = 0;
+
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (...args) => nativeFetch(...args).then((response) => {
+    try {
+      const requestUrl = new URL(response.url || String(args[0] || ''), location.href);
+      if (response.status === 409 && requestUrl.pathname === '/tartarus.php') lastConflictAt = Date.now();
+    } catch {}
+    return response;
+  });
 
   class RetryLater extends Error {
     constructor(message, delayMs) {
@@ -98,6 +108,7 @@
       const resourcesChanged = resource(2) !== before.stamina || resource(0) !== before.hp;
       const requestFinished = !document.body.hasAttribute('aria-busy');
       if (!requestFinished) sawBusy = true;
+      if (lastConflictAt >= startedAt) return 'conflict';
       if (requestFinished && (actionNodeReplaced || resourcesChanged)) return 'confirmed';
       // Tartarus clears aria-busy before some views (especially Crius duels)
       // finish rebuilding. Only an explicit changed error message may reject
@@ -114,6 +125,14 @@
     if (!status) return;
     status.textContent = message;
     status.dataset.error = String(error);
+  }
+
+  function reloadAfterConflict(context) {
+    settings.running = true;
+    save();
+    nextActionAt = Date.now() + 10_000;
+    setStatus(`${context} state changed on the server. Reloading Tartarus…`, true);
+    window.setTimeout(() => location.reload(), 2_000);
   }
 
   function potionNames() {
@@ -180,6 +199,10 @@
     setStatus(`${label}…`);
     action.click();
     const result = await waitForSettled(before);
+    if (result === 'conflict') {
+      reloadAfterConflict('Crius duel');
+      return true;
+    }
     if (result !== 'confirmed') {
       const delay = result === 'rejected' ? 30_000 : 15_000;
       const reason = result === 'rejected' ? 'was rejected by the server' : 'timed out';
@@ -280,6 +303,10 @@
     setStatus(`${attackLabel}: attacking with ${cost.toLocaleString('en-US')} stamina…`);
     button.click();
     const result = await waitForSettled(before);
+    if (result === 'conflict') {
+      reloadAfterConflict('Attack');
+      return;
+    }
     if (result === 'rejected') {
       const delay = Math.min(5 * 60_000, 30_000 * (2 ** Math.min(rejectedAttempts, 4)));
       rejectedAttempts += 1;
