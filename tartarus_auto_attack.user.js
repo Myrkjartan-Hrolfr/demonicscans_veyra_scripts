@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.0.2
+// @version      1.1.0
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -16,6 +16,7 @@
   if (!new URL(location.href).searchParams.has('titan') || !document.getElementById('arena')) return;
 
   const KEY = 'veyra:tartarus-auto-attack:v1';
+  const TITAN = new URL(location.href).searchParams.get('titan')?.toLowerCase() || '';
   const COSTS = [1, 10, 50, 100, 200, 1000, 2500];
   const MODES = [
     { key: 'hero', label: 'Flesh' },
@@ -151,13 +152,34 @@
   }
 
   async function attack() {
-    const mode = MODES[settings.nextMode];
-    const modeButton = [...document.querySelectorAll('.ttPicks [data-go^="choose:"]')].find((button) =>
-      button.dataset.go === `choose:${mode.key}` && !button.disabled,
-    );
-    if (!modeButton) throw Error('Flesh/Bronze/Spirit selection is unavailable for this fight.');
-    modeButton.click();
-    await sleep(100);
+    let attackLabel = '';
+    if (TITAN === 'iapetus') {
+      const mode = MODES[settings.nextMode];
+      const modeButton = [...document.querySelectorAll('.ttPicks [data-go^="choose:"]')].find((button) =>
+        button.dataset.go === `choose:${mode.key}` && !button.disabled,
+      );
+      if (!modeButton) throw Error('No usable Flesh/Bronze/Spirit reflection is available.');
+      modeButton.click();
+      attackLabel = mode.label;
+      await sleep(100);
+    } else if (TITAN === 'phoebe') {
+      const heartChoices = [...document.querySelectorAll('.ttMechanic .ttPicks [data-go^="choose:"]')]
+        .filter((button) => /^choose:\d+$/.test(button.dataset.go || '') && !button.disabled);
+      if (heartChoices.length) {
+        const choice = heartChoices.find((button) => button.classList.contains('moonlit')) || heartChoices[0];
+        choice.click();
+        attackLabel = `Moonlit ${choice.childNodes[0]?.textContent?.trim() || 'Heart'}`;
+      } else {
+        const targets = [...document.querySelectorAll('.rows [data-go^="part:"]')].filter((button) => !button.disabled);
+        const choice = targets.find((button) => button.classList.contains('moonlit')) || targets[0];
+        if (!choice) throw Error('No living Phoebe target is available.');
+        choice.click();
+        attackLabel = `Moonlit ${choice.querySelector('label')?.textContent?.trim() || 'seal'}`;
+      }
+      await sleep(100);
+    } else {
+      throw Error(`Titan ${TITAN || 'unknown'} is not supported yet.`);
+    }
 
     const stamina = resource(2);
     const cost = [...settings.costs].sort((a, b) => b - a).find((value) => {
@@ -179,7 +201,7 @@
       hp: resource(0),
       actionNode: button,
     };
-    setStatus(`${mode.label}: attacking with ${cost.toLocaleString('en-US')} stamina…`);
+    setStatus(`${attackLabel}: attacking with ${cost.toLocaleString('en-US')} stamina…`);
     button.click();
     const result = await waitForSettled(before);
     if (result === 'rejected') {
@@ -189,7 +211,7 @@
     }
     if (result !== 'confirmed') throw new RetryLater('Attack was not confirmed. Retrying in 30 seconds…', 30_000);
     rejectedAttempts = 0;
-    settings.nextMode = (settings.nextMode + 1) % MODES.length;
+    if (TITAN === 'iapetus') settings.nextMode = (settings.nextMode + 1) % MODES.length;
     save();
     nextActionAt = Date.now() + settings.delaySeconds * 1000;
   }
@@ -198,7 +220,21 @@
     if (busy || stopped || !settings.running || Date.now() < nextActionAt) return;
     busy = true;
     try {
-      if (!document.querySelector('[data-go="attack"]')) throw Error('No active Tartarus fight was found.');
+      if (!document.querySelector('[data-go="attack"]')) {
+        const heart = document.querySelector('[data-go="heart"]');
+        if (heart && !heart.disabled) {
+          const before = { note: document.getElementById('note')?.textContent || '', stamina: resource(2), hp: resource(0), actionNode: heart };
+          heart.click();
+          await sleep(100);
+          const enter = document.querySelector('#pop [data-go="heartGo:go"]');
+          if (!enter || enter.disabled) throw Error('The Titan Heart could not be entered.');
+          enter.click();
+          if (await waitForSettled(before) !== 'confirmed') throw new RetryLater('Heart transition was not confirmed. Retrying in 30 seconds…', 30_000);
+          nextActionAt = Date.now() + settings.delaySeconds * 1000;
+          return;
+        }
+        throw Error('No active Tartarus fight was found.');
+      }
       if (resource(0) <= 0) await heal();
       else await attack();
     } catch (error) {
@@ -229,7 +265,10 @@
   panel.dataset.collapsed = String(settings.collapsed);
   const costs = COSTS.map((cost) => `<label><input type="checkbox" data-cost="${cost}"> ${cost.toLocaleString('en-US')} stamina</label>`).join('');
   const potions = potionNames().map((name) => `<label><input type="checkbox" data-potion="${name.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"> ${name}</label>`).join('');
-  panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. Attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.</p><div id="tta-status">Ready.</div></div>`;
+  const mechanicNote = TITAN === 'phoebe'
+    ? 'Phoebe: always attacks a living moonlit seal or the moonlit Heart choice.'
+    : 'Iapetus: attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.';
+  panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. ${mechanicNote}</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
 
   function renderRunning() {
