@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Tartarus Auto Attack
 // @namespace    local.veyra.tartarus
-// @version      1.1.0
+// @version      1.2.0
 // @description  Automates Tartarus attacks, rotating Flesh/Bronze/Spirit and using selected stamina potions.
 // @match        https://demonicscans.org/tartarus.php*
 // @match        https://www.demonicscans.org/tartarus.php*
@@ -153,6 +153,7 @@
 
   async function attack() {
     let attackLabel = '';
+    let tethysVent = false;
     if (TITAN === 'iapetus') {
       const mode = MODES[settings.nextMode];
       const modeButton = [...document.querySelectorAll('.ttPicks [data-go^="choose:"]')].find((button) =>
@@ -177,15 +178,43 @@
         attackLabel = `Moonlit ${choice.querySelector('label')?.textContent?.trim() || 'seal'}`;
       }
       await sleep(100);
+    } else if (TITAN === 'tethys') {
+      const priority = [2, 3, 0, 1];
+      const targets = [...document.querySelectorAll('.rows [data-go^="part:"]')].filter((button) => !button.disabled);
+      const target = priority.map((index) => targets.find((button) => button.dataset.go === `part:${index}`)).find(Boolean);
+      if (target) {
+        target.click();
+        await sleep(100);
+      }
+      const vent = document.querySelector('.ttMechanic [data-go="choose:vent"]');
+      const normal = document.querySelector('.ttMechanic [data-go="choose:normal"]');
+      tethysVent = Boolean(vent && !vent.disabled);
+      const choice = tethysVent ? vent : normal;
+      if (!choice || choice.disabled) throw Error('No Tethys Strike or Vent action is available.');
+      choice.click();
+      const pressure = document.querySelector('.ttMechanic')?.textContent?.match(/Pressure\s+(\d+)\s*\/\s*(\d+)/i);
+      attackLabel = tethysVent
+        ? `Vent at Pressure ${pressure?.[1] || '?'}`
+        : `Strike at Pressure ${pressure?.[1] || '0'}`;
+      await sleep(100);
     } else {
       throw Error(`Titan ${TITAN || 'unknown'} is not supported yet.`);
     }
 
     const stamina = resource(2);
-    const cost = [...settings.costs].sort((a, b) => b - a).find((value) => {
+    const affordableCost = () => [...settings.costs].sort((a, b) => b - a).find((value) => {
       const button = document.querySelector(`[data-go="cost:${value}"]`);
       return value <= stamina && button && !button.disabled;
     });
+    let cost = affordableCost();
+    if (!cost && TITAN === 'tethys' && tethysVent) {
+      const normal = document.querySelector('.ttMechanic [data-go="choose:normal"]');
+      normal?.click();
+      tethysVent = false;
+      attackLabel = 'Strike (selected costs are below the Vent minimum)';
+      await sleep(100);
+      cost = affordableCost();
+    }
     if (!cost) return drinkStamina();
 
     click(`[data-go="cost:${cost}"]`);
@@ -267,6 +296,8 @@
   const potions = potionNames().map((name) => `<label><input type="checkbox" data-potion="${name.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"> ${name}</label>`).join('');
   const mechanicNote = TITAN === 'phoebe'
     ? 'Phoebe: always attacks a living moonlit seal or the moonlit Heart choice.'
+    : TITAN === 'tethys'
+      ? 'Tethys: prioritizes Abyssal Crown → Tidal Lung → Iron Reef → Leviathan Gill and Vents automatically at 3+ Pressure.'
     : 'Iapetus: attack modes rotate Flesh → Bronze → Spirit after every confirmed attack.';
   panel.innerHTML = `<header><strong>⚔ Tartarus Auto Attack</strong><button id="tta-fold" type="button">${settings.collapsed ? '+' : '−'}</button></header><div class="tta-body"><div class="tta-actions"><button id="tta-start" type="button"></button></div><fieldset><legend>Attack timing</legend><label>Delay after each attack <input id="tta-delay" type="number" min="1" max="60" step="1" value="${settings.delaySeconds}"> seconds</label></fieldset><fieldset><legend>Attack costs</legend><div class="tta-grid">${costs}</div></fieldset><fieldset><legend>Stamina potions (priority order)</legend>${potions || '<span>No stamina potions detected.</span>'}</fieldset><p>Full HP Potions are used automatically when HP reaches zero. ${mechanicNote}</p><div id="tta-status">Ready.</div></div>`;
   document.body.append(panel);
