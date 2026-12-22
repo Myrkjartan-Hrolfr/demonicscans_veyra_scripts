@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.13.14
+// @version      0.13.15
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7162,6 +7162,12 @@
       plague: 'veyra:orchestrator:route:plague:v1',
     });
 
+    function stablesOpener(doc) {
+      return doc.querySelector('#hotspots [data-location="stables"]')
+        || doc.querySelector('[role="button"][data-location="stables"]')
+        || doc.querySelector('[tabindex][data-location="stables"]');
+    }
+
     function createEventWorker(ctx, routeId) {
       const { win, doc, store } = ctx;
       const runtime = {
@@ -7315,7 +7321,7 @@
           doc.getElementById('ecClose')?.click?.();
           if (gachaDialog.open && typeof gachaDialog.close === 'function') gachaDialog.close();
         }
-        const candidate = doc.querySelector('[data-location="stables"]');
+        const candidate = stablesOpener(doc);
         if (candidate) {
           runtime.caravanOpenAttempts += 1;
           candidate.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -14921,6 +14927,12 @@
       return shared ? { used: Number(shared[2]), limit: Number(shared[1]) } : null;
     }
 
+    function stablesOpener(doc) {
+      return doc.querySelector('#hotspots [data-location="stables"]')
+        || doc.querySelector('[role="button"][data-location="stables"]')
+        || doc.querySelector('[tabindex][data-location="stables"]');
+    }
+
     module.exports = Object.freeze({
       id: 'dragonrealm-caravan-auto',
       group: 'Dragon Realm event',
@@ -14980,7 +14992,11 @@
           if (control.settings.gachaEnabled && !control.isModuleSettled?.('gacha')) return;
           const panel = doc.querySelector('.sc-service.sc-view-caravan');
           if (!panel) {
-            const opener = doc.querySelector('[data-location="stables"]');
+            // The first generic [data-location="stables"] node is a decorative
+            // SVG lift with pointer-events disabled. Desktop sometimes recovered
+            // through the location dialog, while mobile kept clicking that inert
+            // layer. Select only the actual keyboard/click hotspot.
+            const opener = stablesOpener(doc);
             if (Date.now() >= busyUntil) {
               const gachaDialog = doc.querySelector('#ecDialog[open]');
               doc.getElementById('ecClose')?.click?.();
@@ -15008,6 +15024,14 @@
 
           const usage = journeyUsage(panel.textContent);
           if (usage?.used >= usage?.limit) return report('done', 'All caravan journeys for today have been used.');
+          if (usage && usage.used < usage.limit) {
+            // Availability shown by the live panel is authoritative. A missing or
+            // expired travel countdown must never suppress the remaining journey.
+            const state = readState();
+            if (state.retryAt) {
+              try { win.localStorage.setItem(STATE_KEY, JSON.stringify({ ...state, retryAt: 0, journeysUsed: usage.used, journeyLimit: usage.limit })); } catch {}
+            }
+          }
 
           const mountCards = [...panel.querySelectorAll('.sc-mount-card')];
           if (mountCards.length) {
@@ -15055,7 +15079,7 @@
         tick();
         return () => { stopped = true; win.clearInterval(interval); };
       },
-      _test: { journeyUsage, parseNumber, remainingTravelMs },
+      _test: { journeyUsage, parseNumber, remainingTravelMs, stablesOpener },
     });
   },
   "features/event/dragoncall-coin-auto.js": function (module, exports, require) {

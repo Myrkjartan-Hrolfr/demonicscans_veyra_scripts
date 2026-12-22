@@ -39,6 +39,12 @@ function journeyUsage(text) {
   return shared ? { used: Number(shared[2]), limit: Number(shared[1]) } : null;
 }
 
+function stablesOpener(doc) {
+  return doc.querySelector('#hotspots [data-location="stables"]')
+    || doc.querySelector('[role="button"][data-location="stables"]')
+    || doc.querySelector('[tabindex][data-location="stables"]');
+}
+
 module.exports = Object.freeze({
   id: 'dragonrealm-caravan-auto',
   group: 'Dragon Realm event',
@@ -98,7 +104,11 @@ module.exports = Object.freeze({
       if (control.settings.gachaEnabled && !control.isModuleSettled?.('gacha')) return;
       const panel = doc.querySelector('.sc-service.sc-view-caravan');
       if (!panel) {
-        const opener = doc.querySelector('[data-location="stables"]');
+        // The first generic [data-location="stables"] node is a decorative
+        // SVG lift with pointer-events disabled. Desktop sometimes recovered
+        // through the location dialog, while mobile kept clicking that inert
+        // layer. Select only the actual keyboard/click hotspot.
+        const opener = stablesOpener(doc);
         if (Date.now() >= busyUntil) {
           const gachaDialog = doc.querySelector('#ecDialog[open]');
           doc.getElementById('ecClose')?.click?.();
@@ -126,6 +136,14 @@ module.exports = Object.freeze({
 
       const usage = journeyUsage(panel.textContent);
       if (usage?.used >= usage?.limit) return report('done', 'All caravan journeys for today have been used.');
+      if (usage && usage.used < usage.limit) {
+        // Availability shown by the live panel is authoritative. A missing or
+        // expired travel countdown must never suppress the remaining journey.
+        const state = readState();
+        if (state.retryAt) {
+          try { win.localStorage.setItem(STATE_KEY, JSON.stringify({ ...state, retryAt: 0, journeysUsed: usage.used, journeyLimit: usage.limit })); } catch {}
+        }
+      }
 
       const mountCards = [...panel.querySelectorAll('.sc-mount-card')];
       if (mountCards.length) {
@@ -173,5 +191,5 @@ module.exports = Object.freeze({
     tick();
     return () => { stopped = true; win.clearInterval(interval); };
   },
-  _test: { journeyUsage, parseNumber, remainingTravelMs },
+  _test: { journeyUsage, parseNumber, remainingTravelMs, stablesOpener },
 });

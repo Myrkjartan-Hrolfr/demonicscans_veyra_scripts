@@ -10,6 +10,12 @@ const INDEPENDENT_ROUTE_CONFIG_KEYS = Object.freeze({
   plague: 'veyra:orchestrator:route:plague:v1',
 });
 
+function stablesOpener(doc) {
+  return doc.querySelector('#hotspots [data-location="stables"]')
+    || doc.querySelector('[role="button"][data-location="stables"]')
+    || doc.querySelector('[tabindex][data-location="stables"]');
+}
+
 function createEventWorker(ctx, routeId) {
   const { win, doc, store } = ctx;
   const runtime = {
@@ -163,7 +169,7 @@ function createEventWorker(ctx, routeId) {
       doc.getElementById('ecClose')?.click?.();
       if (gachaDialog.open && typeof gachaDialog.close === 'function') gachaDialog.close();
     }
-    const candidate = doc.querySelector('[data-location="stables"]');
+    const candidate = stablesOpener(doc);
     if (candidate) {
       runtime.caravanOpenAttempts += 1;
       candidate.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
