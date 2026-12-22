@@ -163,6 +163,7 @@ function createEventWorker(ctx, routeId) {
     if (doc.querySelector('.sc-service.sc-view-caravan')) runtime.caravanWindowOpened = true;
     if (routeId !== 'dragonrealm' || !settings().caravanEnabled) return;
     if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
+    if (['done', 'error'].includes(runtime.moduleStates.caravan?.state)) return;
     if (doc.querySelector('.sc-service.sc-view-caravan')) return;
     const gachaDialog = doc.querySelector('#ecDialog[open]');
     if (gachaDialog) {

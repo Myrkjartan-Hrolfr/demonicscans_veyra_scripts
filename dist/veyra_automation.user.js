@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.13.15
+// @version      0.13.16
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7315,6 +7315,7 @@
         if (doc.querySelector('.sc-service.sc-view-caravan')) runtime.caravanWindowOpened = true;
         if (routeId !== 'dragonrealm' || !settings().caravanEnabled) return;
         if (settings().gachaEnabled && !['done', 'error'].includes(runtime.moduleStates.gacha?.state)) return;
+        if (['done', 'error'].includes(runtime.moduleStates.caravan?.state)) return;
         if (doc.querySelector('.sc-service.sc-view-caravan')) return;
         const gachaDialog = doc.querySelector('#ecDialog[open]');
         if (gachaDialog) {
@@ -14976,6 +14977,15 @@
           return value;
         }
 
+        function closeCaravanPanel(panel) {
+          const dialog = panel?.closest?.('dialog') || doc.getElementById('destination');
+          const returnButton = dialog?.querySelector?.('#return, .return');
+          const closeButton = dialog?.querySelector?.('#close, .close');
+          if (returnButton && !returnButton.disabled) returnButton.click();
+          else if (closeButton && !closeButton.disabled) closeButton.click();
+          else if (dialog?.open && typeof dialog.close === 'function') dialog.close();
+        }
+
         function act(key, form, prepare) {
           const now = Date.now();
           if (now < busyUntil || (key === lastAction && now < busyUntil + 4_000)) return;
@@ -15019,11 +15029,15 @@
           if (panel.querySelector('.sc-journey') || /CARAVAN IN TRANSIT/i.test(panel.textContent || '')) {
             const state = saveDeparture(panel);
             const anotherJourney = state.journeysUsed < state.journeyLimit && state.retryAt > Date.now();
+            closeCaravanPanel(panel);
             return report('done', 'Trade caravan departed.', anotherJourney ? { retryAt: state.retryAt } : null);
           }
 
           const usage = journeyUsage(panel.textContent);
-          if (usage?.used >= usage?.limit) return report('done', 'All caravan journeys for today have been used.');
+          if (usage?.used >= usage?.limit) {
+            closeCaravanPanel(panel);
+            return report('done', 'All caravan journeys for today have been used.');
+          }
           if (usage && usage.used < usage.limit) {
             // Availability shown by the live panel is authoritative. A missing or
             // expired travel countdown must never suppress the remaining journey.
