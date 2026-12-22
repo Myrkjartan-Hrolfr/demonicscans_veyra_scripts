@@ -110,6 +110,10 @@ module.exports = Object.freeze({
     function tick() {
       const control = managed();
       if (stopped || !control) return;
+      // Once this module has reported done/error for the current managed
+      // visit, leave the event UI alone. In particular, do not reopen the
+      // Stables after the worker has moved on to the expedition iframe.
+      if (control.isModuleSettled?.('caravan')) return;
       if (control.settings.gachaEnabled && !control.isModuleSettled?.('gacha')) return;
       const panel = doc.querySelector('.sc-service.sc-view-caravan');
       if (!panel) {

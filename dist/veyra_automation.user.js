@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.13.16
+// @version      0.13.17
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -14999,6 +14999,10 @@
         function tick() {
           const control = managed();
           if (stopped || !control) return;
+          // Once this module has reported done/error for the current managed
+          // visit, leave the event UI alone. In particular, do not reopen the
+          // Stables after the worker has moved on to the expedition iframe.
+          if (control.isModuleSettled?.('caravan')) return;
           if (control.settings.gachaEnabled && !control.isModuleSettled?.('gacha')) return;
           const panel = doc.querySelector('.sc-service.sc-view-caravan');
           if (!panel) {
