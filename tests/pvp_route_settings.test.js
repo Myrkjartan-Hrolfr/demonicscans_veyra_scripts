@@ -35,10 +35,25 @@ function makeElement(tagName, options = {}) {
 
 function renderHarness(initialMode = 'autoplay') {
   const container = makeElement('div');
-  const settings = { mode: initialMode };
+  const settings = pvp.normalizeSettings({ mode: initialMode });
   let updates = 0;
   const ctx = {
     container,
+    doc: {
+      querySelector(selector) {
+        if (selector.includes('small-ava')) return { getAttribute: () => '/images/user_42_avatar.webp' };
+        if (selector.startsWith('#pattern-solo ')) return { options: [
+          { value: '6', textContent: 'Back Stab · Cost 3 · Attack' },
+          { value: 'adv:19', textContent: 'Death Mark · Cost 8 · Attack' },
+          { value: 'adv:20', textContent: 'Final Wish · Cost 15 · Attack', selected: true },
+        ] };
+        return null;
+      },
+    },
+    rerender() {
+      container.children = [];
+      pvp.renderSettings(ctx);
+    },
     idPrefix: 'veyra-automation-pvp',
     settings,
     cls: (name) => `veyra-automation__${name}`,
@@ -60,10 +75,10 @@ function renderHarness(initialMode = 'autoplay') {
 }
 
 test('PvP route defaults to autoplay and normalizes unsupported saved modes', () => {
-  assert.deepEqual(pvp.createDefaultSettings(), { mode: 'autoplay' });
-  assert.deepEqual(pvp.normalizeSettings(null), { mode: 'autoplay' });
-  assert.deepEqual(pvp.normalizeSettings({ mode: 'unsupported' }), { mode: 'autoplay' });
-  assert.deepEqual(pvp.normalizeSettings({ mode: 'skill-planner' }), { mode: 'skill-planner' });
+  assert.deepEqual(pvp.createDefaultSettings(), { mode: 'autoplay', profiles: {} });
+  assert.deepEqual(pvp.normalizeSettings(null), pvp.createDefaultSettings());
+  assert.deepEqual(pvp.normalizeSettings({ mode: 'unsupported' }), pvp.createDefaultSettings());
+  assert.deepEqual(pvp.normalizeSettings({ mode: 'skill-planner' }), { mode: 'skill-planner', profiles: {} });
 
   assert.equal(createDefaultConfig().routes.pvp.settings.mode, 'autoplay');
   assert.equal(
@@ -88,9 +103,9 @@ test('PvP route renders touch-friendly English mode controls and persists change
   const plannerInput = plannerLabel.children[0];
 
   assert.equal(autoLabel.children[1].textContent, 'Game Auto Play');
-  assert.equal(plannerLabel.children[1].textContent, 'Solo PvP skill planner');
-  assert.match(hint.textContent, /built-in automatic battle/);
-  assert.match(hint.textContent, /deliberate skill sequence/);
+  assert.equal(plannerLabel.children[1].textContent, 'Custom rotation · Button clicks');
+  assert.match(hint.textContent, /Enemy Turns 1s/);
+  assert.match(hint.textContent, /clicks skill buttons/);
 
   assert.equal(autoInput.type, 'radio');
   assert.equal(autoInput.value, 'autoplay');
@@ -112,4 +127,29 @@ test('PvP route renders touch-friendly English mode controls and persists change
   plannerInput.dispatch('change');
   assert.equal(harness.settings.mode, 'skill-planner');
   assert.equal(harness.updateCount(), 1);
+});
+
+test('three independent rotations use the player skill options without importing game selections', () => {
+  const { container, settings } = renderHarness('skill-planner');
+  const field = (key) => container.children.at(-1).children.find((node) => node.id === 'veyra-automation-pvp-' + key);
+  function change(key, value) {
+    const node = field(key);
+    node.value = value;
+    node.dispatch('change');
+  }
+  assert.equal(field('strategy').children.length, 3);
+  assert.equal(field('skill-0').value, '');
+  assert.deepEqual(field('skill-0').children.map((node) => node.value), ['', '0', '-1', '6', 'adv:19', 'adv:20']);
+  change('skill-0', 'adv:19');
+  change('fallback', 'wait');
+  change('strategy', '2');
+  assert.equal(field('skill-0').value, '');
+  assert.equal(field('fallback').value, 'skip');
+  change('skill-5', '0');
+  change('strategy', '0');
+  assert.equal(field('skill-0').value, 'adv:19');
+  assert.equal(field('fallback').value, 'wait');
+  const saved = normalizeConfig({ version: 1, routes: { pvp: { settings } } }).routes.pvp.settings;
+  assert.equal(saved.profiles['42'].strategies[2].slots[5], '0');
+  assert.equal(saved.profiles['42'].active, 0);
 });

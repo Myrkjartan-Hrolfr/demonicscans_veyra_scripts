@@ -2,8 +2,7 @@
 
 // Scheduler-owned Solo PvP worker. It consumes every available Solo token,
 // returns to the lobby after each match, and reports a safe terminal status
-// only from the lobby. Combat can use the game's Auto Play or the deliberate
-// skill planner ported from activate_auto_battle_target.js.
+// only from the lobby. Custom rotations use the game's native skill buttons.
 
 const {
   COMMAND_KEY,
@@ -14,6 +13,7 @@ const { createJsonStore, getStorage } = require('../../core/storage');
 const { CONFIG_KEY, normalizeConfig } = require('../../scheduler/config');
 const { LEASE_KEY, TAB_KEY } = require('../../scheduler/engine');
 const logic = require('./pvp-logic');
+const { playerKey } = require('../pvp/skill-catalog');
 
 const ROUTE_ID = 'pvp';
 const LOBBY_PATH = '/pvp.php';
@@ -166,10 +166,6 @@ function isBattleUiReady(root) {
   );
 }
 
-function normalizedMode(value) {
-  return value === MODES.skillPlanner ? MODES.skillPlanner : MODES.autoplay;
-}
-
 function createPvpWorker({
   win,
   doc,
@@ -193,7 +189,11 @@ function createPvpWorker({
     publishAt: 0,
     logSignature: '',
     handledTurnKey: '',
-    bridge: null,
+    turnKey: '',
+    player: '',
+    rotationKey: '',
+    cursor: 0,
+    rejected: new Set(),
     pendingAction: null,
   };
 
@@ -249,9 +249,8 @@ function createPvpWorker({
     return Boolean(command && (command.phase === 'draining' || t >= command.deadlineAt));
   }
 
-  function readMode() {
-    const saved = normalizeConfig(store.read(CONFIG_KEY)).routes[ROUTE_ID]?.settings?.mode;
-    return normalizedMode(saved);
+  function readSettings() {
+    return normalizeConfig(store.read(CONFIG_KEY)).routes[ROUTE_ID].settings;
   }
 
   function publish(state, safeToLeave, message, visitId = '') {
@@ -304,7 +303,8 @@ function createPvpWorker({
     clearReturnTimer();
     runtime.battleSeenAt = 0;
     runtime.handledTurnKey = '';
-    runtime.bridge = null;
+    runtime.rotationKey = '';
+    runtime.rejected.clear();
     runtime.pendingAction = null;
 
     if (!command) {
@@ -313,7 +313,7 @@ function createPvpWorker({
       return;
     }
 
-    setLifecycleMarker(true, readMode() === MODES.skillPlanner);
+    setLifecycleMarker(true, readSettings().mode === MODES.skillPlanner);
     if (visitIsDraining(command, t)) {
       publish('done', true, 'PvP stopped safely in the lobby.', command.visitId);
       return;
@@ -380,7 +380,7 @@ function createPvpWorker({
     if (isAutoPlayActive(doc)) {
       if (autoButton && !autoButton.disabled && t - runtime.lastModeClickAt >= TIMING.modeRetryMs) {
         runtime.lastModeClickAt = t;
-        log('Disabling Auto Play for the skill planner.');
+        log('Disabling Auto Play for the custom rotation.');
         autoButton.click?.();
       }
       return false;
@@ -432,49 +432,30 @@ function createPvpWorker({
     );
   }
 
-  function skillKeyFromButton(button) {
-    const id = String(button?.dataset?.skillId || '');
-    const byId = Object.entries(logic.SKILL_IDS).find(([, skillId]) => skillId === id);
-    if (byId) return byId[0];
-    const name = logic.normalizeText(button?.querySelector?.('.skillName')?.textContent || button?.textContent);
-    return (
-      Object.keys(logic.SKILL_NAMES).find(
-        (key) => logic.normalizeText(logic.SKILL_NAMES[key]) === name,
-      ) || null
-    );
-  }
-
-  function readSkills() {
-    const skills = {};
+  function readBattleSnapshot() {
+    const resource = logic.parseFraction(doc.querySelector?.(SELECTORS.resourceValue)?.textContent);
+    const skills = new Map();
     const grid = doc.querySelector?.(SELECTORS.nativeSkillGrid);
     for (const button of queryAll(grid, 'button.skillCard[data-skill-id]')) {
-      const key = skillKeyFromButton(button);
-      if (!key) continue;
-      const cost = logic.parseInteger(button.dataset?.cost);
-      const resourceCost = logic.parseInteger(button.dataset?.resourceCost);
-      const metadataValid = cost !== null && resourceCost !== null && cost >= 0 && resourceCost >= 0;
-      skills[key] = {
-        key,
-        name: String(button.querySelector?.('.skillName')?.textContent || logic.SKILL_NAMES[key]).trim(),
+      const id = button.dataset.skillId;
+      if (!logic.validSkillId(id)) continue;
+      const cost = logic.parseInteger(button.dataset.cost);
+      const resourceCost = logic.parseInteger(button.dataset.resourceCost ?? '0');
+      skills.set(id, {
+        name: String(button.querySelector?.('.skillName')?.textContent || id).trim(),
         cost,
         resourceCost,
-        requiresFullResource: button.dataset?.requiresFullResource === '1',
-        available: !button.disabled && metadataValid,
+        requiresFullResource: button.dataset.requiresFullResource === '1',
+        available: !button.disabled && button.isConnected !== false &&
+          cost !== null && cost >= 0 && resourceCost !== null && resourceCost >= 0,
         button,
-      };
+      });
     }
-    return skills;
-  }
-
-  function readBattleSnapshot(target) {
-    const resource = logic.parseFraction(doc.querySelector?.(SELECTORS.resourceValue)?.textContent);
     return {
       tokens: logic.parseInteger(doc.querySelector?.(SELECTORS.tokenValue)?.textContent),
       resource: resource?.current ?? null,
-      resourceMaximum: resource?.maximum ?? logic.COMBAT_DEFAULTS.resourceMaximum,
-      enemyPoisoned: classContains(target, 'hasPoison'),
-      bridgePending: Boolean(runtime.bridge && runtime.bridge.targetKey === target?.dataset?.key),
-      skills: readSkills(),
+      resourceMaximum: resource?.maximum ?? null,
+      skills,
     };
   }
 
@@ -489,27 +470,26 @@ function createPvpWorker({
       .map((line) => String(line.querySelector?.('.logText')?.textContent || '').trim());
   }
 
-  function settlePendingAction() {
+  function settlePendingAction(turn) {
     const pending = runtime.pendingAction;
     if (!pending) return;
     const confirmed = getLogTextsAfter(pending.turnNumericId).some((text) =>
       logic.isConfirmedSkillUse(text, pending.allyName, pending.skillName),
     );
     if (confirmed) {
-      if (pending.prepareBridge) runtime.bridge = { targetKey: pending.targetKey };
-      if (pending.consumeBridge || pending.resetCycle) runtime.bridge = null;
+      runtime.cursor = pending.next;
       runtime.pendingAction = null;
-      return;
-    }
-
-    const latestTurn = getLatestTurnStart();
-    if (
-      latestTurn?.key &&
-      latestTurn.key !== pending.turnKey &&
-      logic.normalizeText(latestTurn.actor) === logic.normalizeText(pending.allyName)
-    ) {
-      if (pending.consumeBridge || pending.resetCycle) runtime.bridge = null;
+    } else if (turn && turn.key !== pending.turnKey) {
       runtime.pendingAction = null;
+    } else {
+      // A refused action leaves the same turn open. Only retry on a new,
+      // explicit skill rejection, never just because a request is slow.
+      const toast = doc.querySelector?.('#toast');
+      if (!classContains(toast, 'show') || toast.firstChild === pending.toastNode ||
+          !/unavailable|not available|not enough|insufficient|cannot use|can.t use|cooldown|requires? (?:full|more)/i.test(toast.textContent)) return;
+      runtime.rejected.add(pending.id);
+      runtime.pendingAction = null;
+      runtime.handledTurnKey = '';
     }
   }
 
@@ -528,7 +508,7 @@ function createPvpWorker({
     });
   }
 
-  async function actOnTurn(turn) {
+  async function actOnTurn(turn, rotation, fallback) {
     let target = doc.querySelector?.(SELECTORS.enemySlot);
     if (!target) return;
     const modal = doc.querySelector?.(SELECTORS.nativeSkillModal);
@@ -569,28 +549,20 @@ function createPvpWorker({
       return;
     }
 
-    const snapshot = readBattleSnapshot(stableTarget);
-    const decision = logic.chooseAttackPlan(snapshot);
-    const selected = decision.skillKey ? snapshot.skills[decision.skillKey] : null;
-    if (!selected || !logic.canUseSkill(selected, snapshot) || selected.button?.isConnected === false) {
-      log(decision.reason, 'warn');
-      return;
-    }
-
+    const snapshot = readBattleSnapshot();
+    const decision = logic.chooseAttackPlan(snapshot, rotation, fallback, runtime.cursor, runtime.rejected);
+    if (!decision) return;
+    const selected = snapshot.skills.get(decision.id);
     runtime.handledTurnKey = turn.key;
     runtime.pendingAction = {
+      ...decision,
       turnKey: turn.key,
       turnNumericId: turn.numericId,
       allyName: getAllyName(),
       skillName: selected.name,
-      targetKey: stableTarget.dataset?.key || '',
-      prepareBridge: decision.prepareBridge,
-      consumeBridge: decision.consumeBridge,
-      resetCycle: decision.resetCycle,
+      toastNode: doc.querySelector?.('#toast')?.firstChild,
     };
-    log(
-      `${selected.name} | Tokens ${snapshot.tokens}, Energy ${snapshot.resource}/${snapshot.resourceMaximum} | ${decision.reason}`,
-    );
+    log(`Clicking ${selected.name} (${decision.id}) | Tokens ${snapshot.tokens} | Turn ${turn.key}`);
     selected.button.click?.();
   }
 
@@ -611,10 +583,11 @@ function createPvpWorker({
       return;
     }
 
-    const mode = readMode();
+    const settings = readSettings();
+    const mode = settings.mode;
     setLifecycleMarker(true, mode === MODES.skillPlanner);
     if (ended) {
-      runtime.bridge = null;
+      runtime.rotationKey = '';
       runtime.pendingAction = null;
       scheduleLobbyReturn(command);
       return;
@@ -635,15 +608,29 @@ function createPvpWorker({
       false,
       visitIsDraining(command, t)
         ? 'Finishing the current Solo PvP battle before stopping.'
-        : `Solo PvP battle is running (${mode === MODES.autoplay ? 'Game Auto Play' : 'skill planner'}).`,
+        : `Solo PvP battle is running (${mode === MODES.autoplay ? 'Game Auto Play' : 'custom rotation'}).`,
       command.visitId,
     );
 
     if (!modeControlReady(mode, t) || mode !== MODES.skillPlanner) return;
-    settlePendingAction();
     const turn = getLatestTurnStart();
+    if (turn?.key !== runtime.turnKey) {
+      runtime.turnKey = turn?.key;
+      runtime.rejected.clear();
+    }
+    if (!runtime.player) runtime.player = playerKey(doc, win);
+    const profile = settings.profiles[runtime.player];
+    const strategy = profile?.strategies[profile.active];
+    const rotation = strategy?.slots.filter(Boolean) || [];
+    const key = JSON.stringify([runtime.player, profile?.active, rotation, strategy?.fallback]);
+    if (key !== runtime.rotationKey) {
+      runtime.rotationKey = key;
+      runtime.cursor = 0;
+      runtime.pendingAction = null;
+    }
+    settlePendingAction(turn);
     if (!isOwnActionableTurn(turn) || runtime.handledTurnKey === turn.key) return;
-    await actOnTurn(turn);
+    await actOnTurn(turn, rotation, strategy?.fallback);
   }
 
   async function tick() {
@@ -743,7 +730,6 @@ module.exports = {
   isBattleEnded,
   isBattleUiReady,
   isFastEnemyActive,
-  normalizedMode,
   pvpWorkerFeature,
   readSoloTokenCount,
 };

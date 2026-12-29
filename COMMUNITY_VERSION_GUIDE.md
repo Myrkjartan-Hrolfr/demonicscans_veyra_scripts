@@ -55,12 +55,17 @@ Potion settings are stored separately for every page. A worker only consumes a s
 
 ### PvP
 
-**Battle mode** applies to every automated Solo PvP fight:
+**Battle mode** applies to every automated Solo PvP fight.
 
-- **Game Auto Play** enables the game's built-in automatic combat.
-- **Solo PvP skill planner** uses the script's deliberate PvP skill sequence instead.
+- **Game Auto Play** is the default and uses the game's own strategy.
+- **Custom rotation · Button clicks** enables **Enemy Turns 1s** and clicks skill buttons on your turns.
 
-Game Auto Play is the default.
+Under **Solo strategies**, choose one of three strategies per character. Each has six slots for class skills, Slash or Power Slash. The script saves your choices independently of the game. Each fight starts at the first filled slot and repeats the sequence. An empty rotation uses Slash.
+
+Choose how to handle an unavailable skill under **When a skill is unavailable**.
+
+- **Try next skills, then Slash** checks the rest of the rotation in order. If no skill is usable, it uses Slash and retries the same position next turn.
+- **Use Slash until this skill is ready** keeps the current position and uses Slash until the selected skill becomes available.
 
 ### Wave 3
 

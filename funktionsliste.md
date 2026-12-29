@@ -58,9 +58,9 @@ URLs: Wave 3 `active_wave.php?gate=3&wave=8`. Olympus `gate=5`: außen wave=9, H
 
 | # | Funktion | Status | Notiz |
 |---|---|---|---|
-| 3.1 | Menü: Modus wählen, „autobattle“ (Auto Play des Spiels) oder „Solo_PvP“ (Skill-Planer) | [vorh.] | Im PvP-Untermenü als „Game Auto Play“ und „Solo PvP skill planner“. |
+| 3.1 | Kampfmodus wählen | [vorh.] | „Game Auto Play“ oder „Custom rotation · Button clicks“ mit drei Strategien pro Charakter und je sechs Plätzen. |
 | 3.2 | Solo-Tokens prüfen | [vorh.] | |
-| 3.3 | Gegner suchen und Kampf im gewählten Modus führen | [vorh.] | Schedulerfähiger Worker im Bundle; übernimmt die bewährte Skill-Planer-Logik. |
+| 3.3 | Gegner suchen und Kampf im gewählten Modus führen | [vorh.] | Die eigene Rotation aktiviert „Enemy Turns 1s“ und klickt die Skill-Buttons. |
 | 3.4 | Nach dem Kampf zurück in die Lobby, wiederholen solange Tokens da sind, dann zurück zur Hauptseite | [vorh.] | Im Smart-PvP-Worker vorhanden. |
 
 ## 4. Guild Dungeons
@@ -193,7 +193,7 @@ Die Lizenz erlaubt Bündeln und Ändern; der MIT-Copyright-Hinweis muss im Bundl
 ## Entscheidungen
 
 - **F2 Struktur:** Ein gebündeltes Userscript. Im Repo liegen die Module trotzdem als einzelne Quelldateien und werden zu einer `.user.js` zusammengebaut.
-- **F3 PvP-Modi:** „autobattle“ ist das Auto Play des Spiels (Verhalten wie `solo_PvP.js`). „Solo_PvP“ ist der Skill-Planer aus `activate_auto_battle_target.js`.
+- **F3 PvP-Modi** „Game Auto Play“ nutzt die Spielstrategie. Bei der eigenen Rotation kann das Skript weitere Skills durchprobieren oder mit Slash auf den aktuellen Skill warten.
 - **F4 Wave-Angriff:** Weiter über die Bedienoberfläche von `monster_auto_battle.js`, das dafür als Modul ins Bündel kommt. Skillwahl und Tränke aus dem Menü setzen die Felder `#mabAttack1-3` und `#mabAutoStamina`.
 - **F5 Cooldown:** Erst 100 ms ausprobieren. Bei HTTP 429 oder `Retry-After` bremst das Skript automatisch ab.
 - **F6 Eigene Bosse:** Gemeint waren die Special Shadows aus der Shadow Army. Die Liste entfällt aber (F13).

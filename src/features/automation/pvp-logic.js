@@ -1,39 +1,30 @@
 'use strict';
 
-// Pure Solo PvP helpers. The attack planner is the tested strategy from the
-// former activate_auto_battle_target.js userscript, kept independent from DOM
-// and scheduler state so it can be verified without a browser.
+// The page supplies the player's skill IDs and live costs. Never infer a
+// class skill from its position in the grid or from the game's saved pattern.
+const STRATEGY_COUNT = 3;
+const SLOT_COUNT = 6;
 
-const SKILL_KEYS = Object.freeze({
-  slash: 'slash',
-  powerSlash: 'powerSlash',
-  venomRend: 'venomRend',
-  deathMark: 'deathMark',
-  finalWish: 'finalWish',
-});
+function validSkillId(value) {
+  return /^(?:-1|0|(?:adv:)?[1-9]\d*)$/.test(String(value ?? '').trim());
+}
 
-const SKILL_IDS = Object.freeze({
-  [SKILL_KEYS.slash]: '0',
-  [SKILL_KEYS.powerSlash]: '-1',
-  [SKILL_KEYS.venomRend]: 'adv:18',
-  [SKILL_KEYS.deathMark]: 'adv:19',
-  [SKILL_KEYS.finalWish]: 'adv:20',
-});
-
-const SKILL_NAMES = Object.freeze({
-  [SKILL_KEYS.slash]: 'Slash',
-  [SKILL_KEYS.powerSlash]: 'Power Slash',
-  [SKILL_KEYS.venomRend]: 'Venom Rend',
-  [SKILL_KEYS.deathMark]: 'Death Mark',
-  [SKILL_KEYS.finalWish]: 'Final Wish',
-});
-
-const COMBAT_DEFAULTS = Object.freeze({
-  slashTokenGain: 3,
-  resourceGainPerAction: 25,
-  finalWishCost: 15,
-  resourceMaximum: 100,
-});
+function normalizeProfile(value) {
+  const active = Number(value?.active);
+  return {
+    active: Number.isInteger(active) && active >= 0 && active < STRATEGY_COUNT ? active : 0,
+    strategies: Array.from({ length: STRATEGY_COUNT }, (_, index) => {
+      const strategy = value?.strategies?.[index];
+      return {
+        fallback: strategy?.fallback === 'wait' ? 'wait' : 'skip',
+        slots: Array.from({ length: SLOT_COUNT }, (_, slot) => {
+          const id = Array.isArray(strategy?.slots) ? strategy.slots[slot] : '';
+          return validSkillId(id) ? String(id).trim() : '';
+        }),
+      };
+    }),
+  };
+}
 
 function finiteNumber(value) {
   if (value === null || value === undefined || String(value).trim() === '') return null;
@@ -64,151 +55,23 @@ function normalizeText(value) {
     .toLowerCase();
 }
 
-function roundsUntilFinalWish({
-  tokens,
-  resource,
-  finalCost = COMBAT_DEFAULTS.finalWishCost,
-  resourceMaximum = COMBAT_DEFAULTS.resourceMaximum,
-  slashTokenGain = COMBAT_DEFAULTS.slashTokenGain,
-  resourceGainPerAction = COMBAT_DEFAULTS.resourceGainPerAction,
-}) {
-  const tokenValue = finiteNumber(tokens);
-  const resourceValue = finiteNumber(resource);
-  const cost = finiteNumber(finalCost);
-  const maximum = finiteNumber(resourceMaximum);
-  if (
-    tokenValue === null ||
-    resourceValue === null ||
-    cost === null ||
-    maximum === null ||
-    slashTokenGain <= 0 ||
-    resourceGainPerAction <= 0
-  ) {
-    return Number.POSITIVE_INFINITY;
-  }
-
-  const tokenRounds = Math.ceil(Math.max(0, cost - tokenValue) / slashTokenGain);
-  const resourceRounds = Math.ceil(Math.max(0, maximum - resourceValue) / resourceGainPerAction);
-  return Math.max(tokenRounds, resourceRounds);
-}
-
-function canSpendWithoutDelayingFinal({
-  tokens,
-  skillCost,
-  rounds,
-  finalCost = COMBAT_DEFAULTS.finalWishCost,
-  slashTokenGain = COMBAT_DEFAULTS.slashTokenGain,
-}) {
-  const tokenValue = finiteNumber(tokens);
-  const cost = finiteNumber(skillCost);
-  if (tokenValue === null || cost === null || !Number.isFinite(rounds) || rounds < 1) return false;
-  const remainingSlashActions = Math.max(0, Math.floor(rounds) - 1);
-  return tokenValue - cost + remainingSlashActions * slashTokenGain >= finalCost;
-}
-
 function canUseSkill(skill, snapshot) {
-  if (!skill?.available) return false;
-  const cost = finiteNumber(skill.cost);
-  const resourceCost = finiteNumber(skill.resourceCost);
-  if (cost === null || resourceCost === null || cost < 0 || resourceCost < 0) return false;
-  if (snapshot.tokens < cost || snapshot.resource < resourceCost) return false;
-  return !skill.requiresFullResource || snapshot.resource >= snapshot.resourceMaximum;
+  if (!skill?.available || snapshot.tokens === null || skill.cost > snapshot.tokens) return false;
+  if (skill.requiresFullResource && !(snapshot.resourceMaximum > 0 && snapshot.resource >= snapshot.resourceMaximum)) return false;
+  return skill.resourceCost === 0 || (snapshot.resource !== null && snapshot.resource >= skill.resourceCost);
 }
 
-function makeDecision(skillKey, reason, rounds, options = {}) {
-  return {
-    skillKey,
-    reason,
-    roundsUntilFinalWish: rounds,
-    prepareBridge: options.prepareBridge === true,
-    consumeBridge: options.consumeBridge === true,
-    resetCycle: options.resetCycle === true,
-  };
-}
-
-function chooseAttackPlan(input) {
-  const tokens = finiteNumber(input?.tokens);
-  const resource = finiteNumber(input?.resource);
-  const resourceMaximum = finiteNumber(input?.resourceMaximum) ?? COMBAT_DEFAULTS.resourceMaximum;
-  const skills = input?.skills || {};
-  const bridgePending = input?.bridgePending === true;
-  const enemyPoisoned = input?.enemyPoisoned === true;
-  const slash = skills[SKILL_KEYS.slash];
-  const finalWish = skills[SKILL_KEYS.finalWish];
-  const finalCost = finiteNumber(finalWish?.cost) ?? COMBAT_DEFAULTS.finalWishCost;
-
-  if (tokens === null || resource === null) {
-    return makeDecision(null, 'Battle values are unavailable.', Number.POSITIVE_INFINITY, {
-      consumeBridge: bridgePending,
-    });
+// Only a configured step advances the rotation. An implicit Slash leaves the
+// cursor on the same step, including when a full pass found nothing usable.
+function chooseAttackPlan(snapshot, rotation, fallback, cursor, rejected) {
+  const usable = (id) => !rejected.has(id) && canUseSkill(snapshot.skills.get(id), snapshot);
+  const attempts = fallback === 'wait' ? Math.min(1, rotation.length) : rotation.length;
+  for (let offset = 0; offset < attempts; offset += 1) {
+    const index = (cursor + offset) % rotation.length;
+    const id = rotation[index];
+    if (usable(id)) return { id, next: (index + 1) % rotation.length };
   }
-
-  const snapshot = { tokens, resource, resourceMaximum };
-  const rounds = roundsUntilFinalWish({ tokens, resource, finalCost, resourceMaximum });
-  if (rounds === 0 && canUseSkill(finalWish, snapshot)) {
-    return makeDecision(SKILL_KEYS.finalWish, 'Final Wish is ready now.', rounds, {
-      consumeBridge: bridgePending,
-      resetCycle: true,
-    });
-  }
-
-  if (!slash?.available) {
-    return makeDecision(null, 'Slash is unavailable.', rounds, { consumeBridge: bridgePending });
-  }
-
-  if (tokens < finalCost) {
-    return makeDecision(SKILL_KEYS.slash, `Only ${tokens} token(s): build with Slash.`, rounds, {
-      consumeBridge: bridgePending,
-    });
-  }
-
-  if (bridgePending) {
-    const followUpKey = enemyPoisoned ? SKILL_KEYS.venomRend : SKILL_KEYS.powerSlash;
-    const followUp = skills[followUpKey];
-    const followUpName = SKILL_NAMES[followUpKey];
-    if (
-      rounds === 1 &&
-      canUseSkill(followUp, snapshot) &&
-      canSpendWithoutDelayingFinal({ tokens, skillCost: followUp.cost, rounds, finalCost })
-    ) {
-      return makeDecision(
-        followUpKey,
-        enemyPoisoned
-          ? `${followUpName}: Death Mark is prepared and the enemy is poisoned.`
-          : `${followUpName}: Death Mark is prepared and the enemy is not poisoned.`,
-        rounds,
-        { consumeBridge: true },
-      );
-    }
-    return makeDecision(
-      SKILL_KEYS.slash,
-      `${followUpName} would delay Final Wish or is unavailable; use Slash.`,
-      rounds,
-      { consumeBridge: true },
-    );
-  }
-
-  const deathMark = skills[SKILL_KEYS.deathMark];
-  if (
-    (rounds === 1 || rounds === 2) &&
-    canUseSkill(deathMark, snapshot) &&
-    canSpendWithoutDelayingFinal({ tokens, skillCost: deathMark.cost, rounds, finalCost })
-  ) {
-    return makeDecision(
-      SKILL_KEYS.deathMark,
-      `Death Mark prepares Final Wish ${rounds === 1 ? 'next turn' : 'in two turns'}.`,
-      rounds,
-      { prepareBridge: rounds === 2 },
-    );
-  }
-
-  return makeDecision(
-    SKILL_KEYS.slash,
-    Number.isFinite(rounds)
-      ? `Build for Final Wish (${rounds} preparation turn(s) remaining).`
-      : 'Could not calculate Final Wish safely; use Slash.',
-    rounds,
-  );
+  return usable('0') ? { id: '0', next: cursor } : null;
 }
 
 function isConfirmedSkillUse(logText, actorName, skillName) {
@@ -232,12 +95,10 @@ function isFinishedBattleState({ statusText, rewardsVisible, allyAlive, enemyAli
 }
 
 module.exports = {
-  COMBAT_DEFAULTS,
-  SKILL_IDS,
-  SKILL_KEYS,
-  SKILL_NAMES,
-  canSpendWithoutDelayingFinal,
-  canUseSkill,
+  STRATEGY_COUNT,
+  SLOT_COUNT,
+  validSkillId,
+  normalizeProfile,
   chooseAttackPlan,
   finiteNumber,
   isConfirmedSkillUse,
@@ -245,5 +106,4 @@ module.exports = {
   normalizeText,
   parseFraction,
   parseInteger,
-  roundsUntilFinalWish,
 };

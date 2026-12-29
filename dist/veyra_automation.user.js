@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.13.17
+// @version      0.14.0
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7537,40 +7537,31 @@
   "features/automation/pvp-logic.js": function (module, exports, require) {
     'use strict';
 
-    // Pure Solo PvP helpers. The attack planner is the tested strategy from the
-    // former activate_auto_battle_target.js userscript, kept independent from DOM
-    // and scheduler state so it can be verified without a browser.
+    // The page supplies the player's skill IDs and live costs. Never infer a
+    // class skill from its position in the grid or from the game's saved pattern.
+    const STRATEGY_COUNT = 3;
+    const SLOT_COUNT = 6;
 
-    const SKILL_KEYS = Object.freeze({
-      slash: 'slash',
-      powerSlash: 'powerSlash',
-      venomRend: 'venomRend',
-      deathMark: 'deathMark',
-      finalWish: 'finalWish',
-    });
+    function validSkillId(value) {
+      return /^(?:-1|0|(?:adv:)?[1-9]\d*)$/.test(String(value ?? '').trim());
+    }
 
-    const SKILL_IDS = Object.freeze({
-      [SKILL_KEYS.slash]: '0',
-      [SKILL_KEYS.powerSlash]: '-1',
-      [SKILL_KEYS.venomRend]: 'adv:18',
-      [SKILL_KEYS.deathMark]: 'adv:19',
-      [SKILL_KEYS.finalWish]: 'adv:20',
-    });
-
-    const SKILL_NAMES = Object.freeze({
-      [SKILL_KEYS.slash]: 'Slash',
-      [SKILL_KEYS.powerSlash]: 'Power Slash',
-      [SKILL_KEYS.venomRend]: 'Venom Rend',
-      [SKILL_KEYS.deathMark]: 'Death Mark',
-      [SKILL_KEYS.finalWish]: 'Final Wish',
-    });
-
-    const COMBAT_DEFAULTS = Object.freeze({
-      slashTokenGain: 3,
-      resourceGainPerAction: 25,
-      finalWishCost: 15,
-      resourceMaximum: 100,
-    });
+    function normalizeProfile(value) {
+      const active = Number(value?.active);
+      return {
+        active: Number.isInteger(active) && active >= 0 && active < STRATEGY_COUNT ? active : 0,
+        strategies: Array.from({ length: STRATEGY_COUNT }, (_, index) => {
+          const strategy = value?.strategies?.[index];
+          return {
+            fallback: strategy?.fallback === 'wait' ? 'wait' : 'skip',
+            slots: Array.from({ length: SLOT_COUNT }, (_, slot) => {
+              const id = Array.isArray(strategy?.slots) ? strategy.slots[slot] : '';
+              return validSkillId(id) ? String(id).trim() : '';
+            }),
+          };
+        }),
+      };
+    }
 
     function finiteNumber(value) {
       if (value === null || value === undefined || String(value).trim() === '') return null;
@@ -7601,151 +7592,23 @@
         .toLowerCase();
     }
 
-    function roundsUntilFinalWish({
-      tokens,
-      resource,
-      finalCost = COMBAT_DEFAULTS.finalWishCost,
-      resourceMaximum = COMBAT_DEFAULTS.resourceMaximum,
-      slashTokenGain = COMBAT_DEFAULTS.slashTokenGain,
-      resourceGainPerAction = COMBAT_DEFAULTS.resourceGainPerAction,
-    }) {
-      const tokenValue = finiteNumber(tokens);
-      const resourceValue = finiteNumber(resource);
-      const cost = finiteNumber(finalCost);
-      const maximum = finiteNumber(resourceMaximum);
-      if (
-        tokenValue === null ||
-        resourceValue === null ||
-        cost === null ||
-        maximum === null ||
-        slashTokenGain <= 0 ||
-        resourceGainPerAction <= 0
-      ) {
-        return Number.POSITIVE_INFINITY;
-      }
-
-      const tokenRounds = Math.ceil(Math.max(0, cost - tokenValue) / slashTokenGain);
-      const resourceRounds = Math.ceil(Math.max(0, maximum - resourceValue) / resourceGainPerAction);
-      return Math.max(tokenRounds, resourceRounds);
-    }
-
-    function canSpendWithoutDelayingFinal({
-      tokens,
-      skillCost,
-      rounds,
-      finalCost = COMBAT_DEFAULTS.finalWishCost,
-      slashTokenGain = COMBAT_DEFAULTS.slashTokenGain,
-    }) {
-      const tokenValue = finiteNumber(tokens);
-      const cost = finiteNumber(skillCost);
-      if (tokenValue === null || cost === null || !Number.isFinite(rounds) || rounds < 1) return false;
-      const remainingSlashActions = Math.max(0, Math.floor(rounds) - 1);
-      return tokenValue - cost + remainingSlashActions * slashTokenGain >= finalCost;
-    }
-
     function canUseSkill(skill, snapshot) {
-      if (!skill?.available) return false;
-      const cost = finiteNumber(skill.cost);
-      const resourceCost = finiteNumber(skill.resourceCost);
-      if (cost === null || resourceCost === null || cost < 0 || resourceCost < 0) return false;
-      if (snapshot.tokens < cost || snapshot.resource < resourceCost) return false;
-      return !skill.requiresFullResource || snapshot.resource >= snapshot.resourceMaximum;
+      if (!skill?.available || snapshot.tokens === null || skill.cost > snapshot.tokens) return false;
+      if (skill.requiresFullResource && !(snapshot.resourceMaximum > 0 && snapshot.resource >= snapshot.resourceMaximum)) return false;
+      return skill.resourceCost === 0 || (snapshot.resource !== null && snapshot.resource >= skill.resourceCost);
     }
 
-    function makeDecision(skillKey, reason, rounds, options = {}) {
-      return {
-        skillKey,
-        reason,
-        roundsUntilFinalWish: rounds,
-        prepareBridge: options.prepareBridge === true,
-        consumeBridge: options.consumeBridge === true,
-        resetCycle: options.resetCycle === true,
-      };
-    }
-
-    function chooseAttackPlan(input) {
-      const tokens = finiteNumber(input?.tokens);
-      const resource = finiteNumber(input?.resource);
-      const resourceMaximum = finiteNumber(input?.resourceMaximum) ?? COMBAT_DEFAULTS.resourceMaximum;
-      const skills = input?.skills || {};
-      const bridgePending = input?.bridgePending === true;
-      const enemyPoisoned = input?.enemyPoisoned === true;
-      const slash = skills[SKILL_KEYS.slash];
-      const finalWish = skills[SKILL_KEYS.finalWish];
-      const finalCost = finiteNumber(finalWish?.cost) ?? COMBAT_DEFAULTS.finalWishCost;
-
-      if (tokens === null || resource === null) {
-        return makeDecision(null, 'Battle values are unavailable.', Number.POSITIVE_INFINITY, {
-          consumeBridge: bridgePending,
-        });
+    // Only a configured step advances the rotation. An implicit Slash leaves the
+    // cursor on the same step, including when a full pass found nothing usable.
+    function chooseAttackPlan(snapshot, rotation, fallback, cursor, rejected) {
+      const usable = (id) => !rejected.has(id) && canUseSkill(snapshot.skills.get(id), snapshot);
+      const attempts = fallback === 'wait' ? Math.min(1, rotation.length) : rotation.length;
+      for (let offset = 0; offset < attempts; offset += 1) {
+        const index = (cursor + offset) % rotation.length;
+        const id = rotation[index];
+        if (usable(id)) return { id, next: (index + 1) % rotation.length };
       }
-
-      const snapshot = { tokens, resource, resourceMaximum };
-      const rounds = roundsUntilFinalWish({ tokens, resource, finalCost, resourceMaximum });
-      if (rounds === 0 && canUseSkill(finalWish, snapshot)) {
-        return makeDecision(SKILL_KEYS.finalWish, 'Final Wish is ready now.', rounds, {
-          consumeBridge: bridgePending,
-          resetCycle: true,
-        });
-      }
-
-      if (!slash?.available) {
-        return makeDecision(null, 'Slash is unavailable.', rounds, { consumeBridge: bridgePending });
-      }
-
-      if (tokens < finalCost) {
-        return makeDecision(SKILL_KEYS.slash, `Only ${tokens} token(s): build with Slash.`, rounds, {
-          consumeBridge: bridgePending,
-        });
-      }
-
-      if (bridgePending) {
-        const followUpKey = enemyPoisoned ? SKILL_KEYS.venomRend : SKILL_KEYS.powerSlash;
-        const followUp = skills[followUpKey];
-        const followUpName = SKILL_NAMES[followUpKey];
-        if (
-          rounds === 1 &&
-          canUseSkill(followUp, snapshot) &&
-          canSpendWithoutDelayingFinal({ tokens, skillCost: followUp.cost, rounds, finalCost })
-        ) {
-          return makeDecision(
-            followUpKey,
-            enemyPoisoned
-              ? `${followUpName}: Death Mark is prepared and the enemy is poisoned.`
-              : `${followUpName}: Death Mark is prepared and the enemy is not poisoned.`,
-            rounds,
-            { consumeBridge: true },
-          );
-        }
-        return makeDecision(
-          SKILL_KEYS.slash,
-          `${followUpName} would delay Final Wish or is unavailable; use Slash.`,
-          rounds,
-          { consumeBridge: true },
-        );
-      }
-
-      const deathMark = skills[SKILL_KEYS.deathMark];
-      if (
-        (rounds === 1 || rounds === 2) &&
-        canUseSkill(deathMark, snapshot) &&
-        canSpendWithoutDelayingFinal({ tokens, skillCost: deathMark.cost, rounds, finalCost })
-      ) {
-        return makeDecision(
-          SKILL_KEYS.deathMark,
-          `Death Mark prepares Final Wish ${rounds === 1 ? 'next turn' : 'in two turns'}.`,
-          rounds,
-          { prepareBridge: rounds === 2 },
-        );
-      }
-
-      return makeDecision(
-        SKILL_KEYS.slash,
-        Number.isFinite(rounds)
-          ? `Build for Final Wish (${rounds} preparation turn(s) remaining).`
-          : 'Could not calculate Final Wish safely; use Slash.',
-        rounds,
-      );
+      return usable('0') ? { id: '0', next: cursor } : null;
     }
 
     function isConfirmedSkillUse(logText, actorName, skillName) {
@@ -7769,12 +7632,10 @@
     }
 
     module.exports = {
-      COMBAT_DEFAULTS,
-      SKILL_IDS,
-      SKILL_KEYS,
-      SKILL_NAMES,
-      canSpendWithoutDelayingFinal,
-      canUseSkill,
+      STRATEGY_COUNT,
+      SLOT_COUNT,
+      validSkillId,
+      normalizeProfile,
       chooseAttackPlan,
       finiteNumber,
       isConfirmedSkillUse,
@@ -7782,7 +7643,6 @@
       normalizeText,
       parseFraction,
       parseInteger,
-      roundsUntilFinalWish,
     };
   },
   "features/automation/pvp-worker.js": function (module, exports, require) {
@@ -7790,8 +7650,7 @@
 
     // Scheduler-owned Solo PvP worker. It consumes every available Solo token,
     // returns to the lobby after each match, and reports a safe terminal status
-    // only from the lobby. Combat can use the game's Auto Play or the deliberate
-    // skill planner ported from activate_auto_battle_target.js.
+    // only from the lobby. Custom rotations use the game's native skill buttons.
 
     const {
       COMMAND_KEY,
@@ -7802,6 +7661,7 @@
     const { CONFIG_KEY, normalizeConfig } = require('../../scheduler/config');
     const { LEASE_KEY, TAB_KEY } = require('../../scheduler/engine');
     const logic = require('./pvp-logic');
+    const { playerKey } = require('../pvp/skill-catalog');
 
     const ROUTE_ID = 'pvp';
     const LOBBY_PATH = '/pvp.php';
@@ -7954,10 +7814,6 @@
       );
     }
 
-    function normalizedMode(value) {
-      return value === MODES.skillPlanner ? MODES.skillPlanner : MODES.autoplay;
-    }
-
     function createPvpWorker({
       win,
       doc,
@@ -7981,7 +7837,11 @@
         publishAt: 0,
         logSignature: '',
         handledTurnKey: '',
-        bridge: null,
+        turnKey: '',
+        player: '',
+        rotationKey: '',
+        cursor: 0,
+        rejected: new Set(),
         pendingAction: null,
       };
 
@@ -8037,9 +7897,8 @@
         return Boolean(command && (command.phase === 'draining' || t >= command.deadlineAt));
       }
 
-      function readMode() {
-        const saved = normalizeConfig(store.read(CONFIG_KEY)).routes[ROUTE_ID]?.settings?.mode;
-        return normalizedMode(saved);
+      function readSettings() {
+        return normalizeConfig(store.read(CONFIG_KEY)).routes[ROUTE_ID].settings;
       }
 
       function publish(state, safeToLeave, message, visitId = '') {
@@ -8092,7 +7951,8 @@
         clearReturnTimer();
         runtime.battleSeenAt = 0;
         runtime.handledTurnKey = '';
-        runtime.bridge = null;
+        runtime.rotationKey = '';
+        runtime.rejected.clear();
         runtime.pendingAction = null;
 
         if (!command) {
@@ -8101,7 +7961,7 @@
           return;
         }
 
-        setLifecycleMarker(true, readMode() === MODES.skillPlanner);
+        setLifecycleMarker(true, readSettings().mode === MODES.skillPlanner);
         if (visitIsDraining(command, t)) {
           publish('done', true, 'PvP stopped safely in the lobby.', command.visitId);
           return;
@@ -8168,7 +8028,7 @@
         if (isAutoPlayActive(doc)) {
           if (autoButton && !autoButton.disabled && t - runtime.lastModeClickAt >= TIMING.modeRetryMs) {
             runtime.lastModeClickAt = t;
-            log('Disabling Auto Play for the skill planner.');
+            log('Disabling Auto Play for the custom rotation.');
             autoButton.click?.();
           }
           return false;
@@ -8220,49 +8080,30 @@
         );
       }
 
-      function skillKeyFromButton(button) {
-        const id = String(button?.dataset?.skillId || '');
-        const byId = Object.entries(logic.SKILL_IDS).find(([, skillId]) => skillId === id);
-        if (byId) return byId[0];
-        const name = logic.normalizeText(button?.querySelector?.('.skillName')?.textContent || button?.textContent);
-        return (
-          Object.keys(logic.SKILL_NAMES).find(
-            (key) => logic.normalizeText(logic.SKILL_NAMES[key]) === name,
-          ) || null
-        );
-      }
-
-      function readSkills() {
-        const skills = {};
+      function readBattleSnapshot() {
+        const resource = logic.parseFraction(doc.querySelector?.(SELECTORS.resourceValue)?.textContent);
+        const skills = new Map();
         const grid = doc.querySelector?.(SELECTORS.nativeSkillGrid);
         for (const button of queryAll(grid, 'button.skillCard[data-skill-id]')) {
-          const key = skillKeyFromButton(button);
-          if (!key) continue;
-          const cost = logic.parseInteger(button.dataset?.cost);
-          const resourceCost = logic.parseInteger(button.dataset?.resourceCost);
-          const metadataValid = cost !== null && resourceCost !== null && cost >= 0 && resourceCost >= 0;
-          skills[key] = {
-            key,
-            name: String(button.querySelector?.('.skillName')?.textContent || logic.SKILL_NAMES[key]).trim(),
+          const id = button.dataset.skillId;
+          if (!logic.validSkillId(id)) continue;
+          const cost = logic.parseInteger(button.dataset.cost);
+          const resourceCost = logic.parseInteger(button.dataset.resourceCost ?? '0');
+          skills.set(id, {
+            name: String(button.querySelector?.('.skillName')?.textContent || id).trim(),
             cost,
             resourceCost,
-            requiresFullResource: button.dataset?.requiresFullResource === '1',
-            available: !button.disabled && metadataValid,
+            requiresFullResource: button.dataset.requiresFullResource === '1',
+            available: !button.disabled && button.isConnected !== false &&
+              cost !== null && cost >= 0 && resourceCost !== null && resourceCost >= 0,
             button,
-          };
+          });
         }
-        return skills;
-      }
-
-      function readBattleSnapshot(target) {
-        const resource = logic.parseFraction(doc.querySelector?.(SELECTORS.resourceValue)?.textContent);
         return {
           tokens: logic.parseInteger(doc.querySelector?.(SELECTORS.tokenValue)?.textContent),
           resource: resource?.current ?? null,
-          resourceMaximum: resource?.maximum ?? logic.COMBAT_DEFAULTS.resourceMaximum,
-          enemyPoisoned: classContains(target, 'hasPoison'),
-          bridgePending: Boolean(runtime.bridge && runtime.bridge.targetKey === target?.dataset?.key),
-          skills: readSkills(),
+          resourceMaximum: resource?.maximum ?? null,
+          skills,
         };
       }
 
@@ -8277,27 +8118,26 @@
           .map((line) => String(line.querySelector?.('.logText')?.textContent || '').trim());
       }
 
-      function settlePendingAction() {
+      function settlePendingAction(turn) {
         const pending = runtime.pendingAction;
         if (!pending) return;
         const confirmed = getLogTextsAfter(pending.turnNumericId).some((text) =>
           logic.isConfirmedSkillUse(text, pending.allyName, pending.skillName),
         );
         if (confirmed) {
-          if (pending.prepareBridge) runtime.bridge = { targetKey: pending.targetKey };
-          if (pending.consumeBridge || pending.resetCycle) runtime.bridge = null;
+          runtime.cursor = pending.next;
           runtime.pendingAction = null;
-          return;
-        }
-
-        const latestTurn = getLatestTurnStart();
-        if (
-          latestTurn?.key &&
-          latestTurn.key !== pending.turnKey &&
-          logic.normalizeText(latestTurn.actor) === logic.normalizeText(pending.allyName)
-        ) {
-          if (pending.consumeBridge || pending.resetCycle) runtime.bridge = null;
+        } else if (turn && turn.key !== pending.turnKey) {
           runtime.pendingAction = null;
+        } else {
+          // A refused action leaves the same turn open. Only retry on a new,
+          // explicit skill rejection, never just because a request is slow.
+          const toast = doc.querySelector?.('#toast');
+          if (!classContains(toast, 'show') || toast.firstChild === pending.toastNode ||
+              !/unavailable|not available|not enough|insufficient|cannot use|can.t use|cooldown|requires? (?:full|more)/i.test(toast.textContent)) return;
+          runtime.rejected.add(pending.id);
+          runtime.pendingAction = null;
+          runtime.handledTurnKey = '';
         }
       }
 
@@ -8316,7 +8156,7 @@
         });
       }
 
-      async function actOnTurn(turn) {
+      async function actOnTurn(turn, rotation, fallback) {
         let target = doc.querySelector?.(SELECTORS.enemySlot);
         if (!target) return;
         const modal = doc.querySelector?.(SELECTORS.nativeSkillModal);
@@ -8357,28 +8197,20 @@
           return;
         }
 
-        const snapshot = readBattleSnapshot(stableTarget);
-        const decision = logic.chooseAttackPlan(snapshot);
-        const selected = decision.skillKey ? snapshot.skills[decision.skillKey] : null;
-        if (!selected || !logic.canUseSkill(selected, snapshot) || selected.button?.isConnected === false) {
-          log(decision.reason, 'warn');
-          return;
-        }
-
+        const snapshot = readBattleSnapshot();
+        const decision = logic.chooseAttackPlan(snapshot, rotation, fallback, runtime.cursor, runtime.rejected);
+        if (!decision) return;
+        const selected = snapshot.skills.get(decision.id);
         runtime.handledTurnKey = turn.key;
         runtime.pendingAction = {
+          ...decision,
           turnKey: turn.key,
           turnNumericId: turn.numericId,
           allyName: getAllyName(),
           skillName: selected.name,
-          targetKey: stableTarget.dataset?.key || '',
-          prepareBridge: decision.prepareBridge,
-          consumeBridge: decision.consumeBridge,
-          resetCycle: decision.resetCycle,
+          toastNode: doc.querySelector?.('#toast')?.firstChild,
         };
-        log(
-          `${selected.name} | Tokens ${snapshot.tokens}, Energy ${snapshot.resource}/${snapshot.resourceMaximum} | ${decision.reason}`,
-        );
+        log(`Clicking ${selected.name} (${decision.id}) | Tokens ${snapshot.tokens} | Turn ${turn.key}`);
         selected.button.click?.();
       }
 
@@ -8399,10 +8231,11 @@
           return;
         }
 
-        const mode = readMode();
+        const settings = readSettings();
+        const mode = settings.mode;
         setLifecycleMarker(true, mode === MODES.skillPlanner);
         if (ended) {
-          runtime.bridge = null;
+          runtime.rotationKey = '';
           runtime.pendingAction = null;
           scheduleLobbyReturn(command);
           return;
@@ -8423,15 +8256,29 @@
           false,
           visitIsDraining(command, t)
             ? 'Finishing the current Solo PvP battle before stopping.'
-            : `Solo PvP battle is running (${mode === MODES.autoplay ? 'Game Auto Play' : 'skill planner'}).`,
+            : `Solo PvP battle is running (${mode === MODES.autoplay ? 'Game Auto Play' : 'custom rotation'}).`,
           command.visitId,
         );
 
         if (!modeControlReady(mode, t) || mode !== MODES.skillPlanner) return;
-        settlePendingAction();
         const turn = getLatestTurnStart();
+        if (turn?.key !== runtime.turnKey) {
+          runtime.turnKey = turn?.key;
+          runtime.rejected.clear();
+        }
+        if (!runtime.player) runtime.player = playerKey(doc, win);
+        const profile = settings.profiles[runtime.player];
+        const strategy = profile?.strategies[profile.active];
+        const rotation = strategy?.slots.filter(Boolean) || [];
+        const key = JSON.stringify([runtime.player, profile?.active, rotation, strategy?.fallback]);
+        if (key !== runtime.rotationKey) {
+          runtime.rotationKey = key;
+          runtime.cursor = 0;
+          runtime.pendingAction = null;
+        }
+        settlePendingAction(turn);
         if (!isOwnActionableTurn(turn) || runtime.handledTurnKey === turn.key) return;
-        await actOnTurn(turn);
+        await actOnTurn(turn, rotation, strategy?.fallback);
       }
 
       async function tick() {
@@ -8531,7 +8378,6 @@
       isBattleEnded,
       isBattleUiReady,
       isFastEnemyActive,
-      normalizedMode,
       pvpWorkerFeature,
       readSoloTokenCount,
     };
@@ -26773,6 +26619,49 @@
 
     module.exports = { ALL_SETTINGS, KEYS, SETTINGS };
   },
+  "features/pvp/skill-catalog.js": function (module, exports, require) {
+    'use strict';
+
+    const { readUserIdFromDocument } = require('../../core/game');
+    const { validSkillId } = require('../automation/pvp-logic');
+
+    function playerKey(doc, win) {
+      return String(readUserIdFromDocument(doc, win) || '');
+    }
+
+    function readCatalog(doc) {
+      const entries = new Map();
+      function add(id, name, cost) {
+        if (!validSkillId(id) || !name) return;
+        entries.set(String(id), { name, cost });
+      }
+      // Read only available options, never the game's selected strategy.
+      const select = doc?.querySelector?.('#pattern-solo select[name="pattern_skill_id[]"]');
+      for (const option of select?.options || []) {
+        const text = option.textContent || '';
+        if (option.disabled || /\b(?:revive|heal ally|ally_alive|ally_dead)\b/i.test(text.split('·').slice(1).join(' '))) continue;
+        add(option.value, text.split('·')[0].trim(), text.match(/Cost\s+(\d+)/i)?.[1]);
+      }
+      for (const button of doc?.querySelectorAll?.('#skillsGrid button.skillCard[data-skill-id]') || []) {
+        add(button.dataset.skillId, button.querySelector('.skillName')?.textContent?.trim(), button.dataset.cost);
+      }
+      return entries;
+    }
+
+    function skillOptions(catalog) {
+      const skills = new Map([
+        ['0', { name: 'Slash', cost: 0 }],
+        ['-1', { name: 'Power Slash', cost: 9 }],
+        ...catalog,
+      ]);
+      return [...skills].map(([id, { name, cost }]) => ({
+        id,
+        label: id === '0' ? 'Slash · +3 tokens' : name + (cost != null ? ' · ' + cost + ' tokens' : ''),
+      }));
+    }
+
+    module.exports = { playerKey, readCatalog, skillOptions };
+  },
   "features/pvp/solo-battle-hud.js": function (module, exports, require) {
     'use strict';
 
@@ -30794,15 +30683,85 @@
   "routes/pvp.js": function (module, exports, require) {
     'use strict';
 
+    const { normalizeProfile } = require('../features/automation/pvp-logic');
+    const { playerKey, readCatalog, skillOptions } = require('../features/pvp/skill-catalog');
+
     const DEFAULT_MODE = 'autoplay';
     const MODES = Object.freeze([
       Object.freeze({ id: 'autoplay', label: 'Game Auto Play' }),
-      Object.freeze({ id: 'skill-planner', label: 'Solo PvP skill planner' }),
+      Object.freeze({ id: 'skill-planner', label: 'Custom rotation · Button clicks' }),
     ]);
 
     function normalizeSettings(value) {
       const mode = MODES.some((candidate) => candidate.id === value?.mode) ? value.mode : DEFAULT_MODE;
-      return { mode };
+      const profiles = {};
+      for (const [id, profile] of Object.entries(value?.profiles || {})) {
+        if (/^[1-9]\d*$/.test(id)) profiles[id] = normalizeProfile(profile);
+      }
+      return { mode, profiles };
+    }
+
+    function addSelect(ctx, parent, id, label, options, value, change) {
+      const field = ctx.make('select', { id: ctx.idPrefix + '-' + id, className: ctx.cls('select') });
+      const title = ctx.make('label', { text: label });
+      title.setAttribute('for', field.id);
+      field.style.minWidth = '0';
+      for (const option of options) {
+        const item = ctx.make('option', { text: option.label });
+        item.value = option.id;
+        field.appendChild(item);
+      }
+      field.value = value;
+      field.addEventListener('change', () => change(field.value));
+      parent.appendChild(title);
+      parent.appendChild(field);
+    }
+
+    function renderStrategies(ctx) {
+      ctx.addSectionTitle('Solo strategies');
+      const card = ctx.make('div', { className: ctx.cls('setting') });
+      ctx.container.appendChild(card);
+      const hint = (text) => card.appendChild(ctx.make('div', { className: ctx.cls('hint'), text }));
+      const player = playerKey(ctx.doc, ctx.win) || ctx.pvpCatalog?.player;
+      if (!player) {
+        hint('Waiting for player details. Open the PvP lobby to configure this character.');
+        return;
+      }
+      const profile = normalizeProfile(ctx.settings.profiles?.[player]);
+      const strategy = profile.strategies[profile.active];
+      const save = (mutate) => {
+        ctx.settings = ctx.updateSettings((settings) => {
+          const current = normalizeProfile(settings.profiles[player]);
+          mutate(current);
+          settings.profiles[player] = current;
+        });
+      };
+      addSelect(ctx, card, 'strategy', 'Active strategy', profile.strategies.map((_, index) => ({
+        id: String(index),
+        label: 'Strategy ' + (index + 1),
+      })), String(profile.active), (value) => {
+        save((current) => { current.active = Number(value); });
+        ctx.rerender();
+      });
+      hint('Saved automatically for this character. Each fight starts at the first filled slot. An empty rotation uses Slash.');
+      addSelect(ctx, card, 'fallback', 'When a skill is unavailable', [
+        { id: 'skip', label: 'Try next skills, then Slash' },
+        { id: 'wait', label: 'Use Slash until this skill is ready' },
+      ], strategy.fallback, (value) => {
+        save((current) => { current.strategies[profile.active].fallback = value; });
+      });
+      const live = readCatalog(ctx.doc);
+      const cached = ctx.pvpCatalog;
+      const skills = live.size ? live : cached?.player === player ? cached.skills : new Map();
+      const options = skillOptions(skills);
+      if (!skills.size) hint('Class skills are loaded from the Solo PvP lobby or battle.');
+      strategy.slots.forEach((value, index) => {
+        const choices = [{ id: '', label: 'Empty slot' }, ...options];
+        if (!choices.some((option) => option.id === value)) choices.push({ id: value, label: 'Unavailable · ' + value });
+        addSelect(ctx, card, 'skill-' + index, 'Skill ' + (index + 1), choices, value, (id) => {
+          save((current) => { current.strategies[profile.active].slots[index] = id; });
+        });
+      });
     }
 
     module.exports = Object.freeze({
@@ -30844,7 +30803,7 @@
             const next = ctx.updateSettings((settings) => {
               settings.mode = mode.id;
             });
-            ctx.settings.mode = next.mode;
+            ctx.settings = next;
           });
           label.appendChild(input);
           label.appendChild(ctx.make('span', { text: mode.label }));
@@ -30855,10 +30814,11 @@
           ctx.make('div', {
             id: hintId,
             className: ctx.cls('hint'),
-            text: "Game Auto Play uses the game's built-in automatic battle. Solo PvP skill planner uses the deliberate skill sequence from the PvP manager. The selected mode is used for every automated Solo PvP fight.",
+            text: "Game Auto Play uses the game's own strategy. Custom rotation enables Enemy Turns 1s and clicks skill buttons using the strategy below.",
           }),
         );
         ctx.container.appendChild(group);
+        renderStrategies(ctx);
       },
     });
   },
@@ -32948,6 +32908,7 @@
     const { formatCountdown } = require('../core/time');
     const { normalizeWorkerStatus, workerStatusKey } = require('../core/protocol');
     const { ROUTE_LIST, getRoute } = require('../routes');
+    const pvpCatalog = require('../features/pvp/skill-catalog');
     const { CONFIG_KEY, MAX_LOOP_MINUTES, MIN_LOOP_MINUTES } = require('./config');
     const {
       attackSettingsForStore,
@@ -33128,6 +33089,7 @@
         keydownListener: null,
         classCatalogLoaded: false,
         classCatalogPromise: null,
+        pvpCatalog: null,
       };
 
       const byId = (id) => doc.getElementById?.(id) || null;
@@ -33265,6 +33227,7 @@
           cls,
           idPrefix,
           container,
+          pvpCatalog: state.pvpCatalog,
 
           loadConfig() {
             return state.actions.loadConfig();
@@ -33384,7 +33347,11 @@
             if (!response?.ok) return false;
             const html = await response.text();
             const source = new win.DOMParser().parseFromString(html, 'text/html');
-            return cacheClassAttacksFromDocument(store, CONFIG_KEY, source);
+            const skills = pvpCatalog.readCatalog(source);
+            if (skills.size) {
+              state.pvpCatalog = { skills, player: pvpCatalog.playerKey(source) || pvpCatalog.playerKey(doc, win) };
+            }
+            return cacheClassAttacksFromDocument(store, CONFIG_KEY, source) || (state.subRouteId === 'pvp' && skills.size > 0);
           } catch {
             return false;
           } finally {

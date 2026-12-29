@@ -15,6 +15,7 @@ const {
 const { formatCountdown } = require('../core/time');
 const { normalizeWorkerStatus, workerStatusKey } = require('../core/protocol');
 const { ROUTE_LIST, getRoute } = require('../routes');
+const pvpCatalog = require('../features/pvp/skill-catalog');
 const { CONFIG_KEY, MAX_LOOP_MINUTES, MIN_LOOP_MINUTES } = require('./config');
 const {
   attackSettingsForStore,
@@ -195,6 +196,7 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
     keydownListener: null,
     classCatalogLoaded: false,
     classCatalogPromise: null,
+    pvpCatalog: null,
   };
 
   const byId = (id) => doc.getElementById?.(id) || null;
@@ -332,6 +334,7 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
       cls,
       idPrefix,
       container,
+      pvpCatalog: state.pvpCatalog,
 
       loadConfig() {
         return state.actions.loadConfig();
@@ -451,7 +454,11 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
         if (!response?.ok) return false;
         const html = await response.text();
         const source = new win.DOMParser().parseFromString(html, 'text/html');
-        return cacheClassAttacksFromDocument(store, CONFIG_KEY, source);
+        const skills = pvpCatalog.readCatalog(source);
+        if (skills.size) {
+          state.pvpCatalog = { skills, player: pvpCatalog.playerKey(source) || pvpCatalog.playerKey(doc, win) };
+        }
+        return cacheClassAttacksFromDocument(store, CONFIG_KEY, source) || (state.subRouteId === 'pvp' && skills.size > 0);
       } catch {
         return false;
       } finally {
