@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { COMMAND_KEY, workerStatusKey } = require('../src/core/protocol');
 const { CONFIG_KEY } = require('../src/scheduler/config');
 const { LEASE_KEY, TAB_KEY } = require('../src/scheduler/engine');
+const { saveProfile } = require('../src/features/pvp/strategy-store');
 const {
   MODES,
   TIMING,
@@ -257,7 +258,7 @@ function customBattle(slots, fallback = 'skip', mode = MODES.skillPlanner) {
   const store = createStore({ [COMMAND_KEY]: command(), [CONFIG_KEY]: config });
   const worker = createPvpWorker({ win, doc, store, now: () => NOW, logger: null });
   return {
-    worker, nodes, clicks, skills,
+    worker, nodes, clicks, skills, store,
     nextTurn() {
       const skill = skills.find((button) => button.dataset.skillId === clicks.at(-1));
       const name = skill.querySelector('.skillName').textContent;
@@ -381,6 +382,14 @@ test('Death Mark alone never triggers Final Wish, even at full energy', async ()
   await worker.tick();
   assert.deepEqual(clicks, ['adv:19']);
   assert.equal(worker.runtime.handledTurnKey, '7');
+});
+
+test('battle reads the separate character strategy even with stale scheduler settings', async () => {
+  const { worker, clicks, store } = customBattle(['adv:20']);
+  saveProfile(store, '42', { active: 2, strategies: [{}, {}, { slots: ['adv:19'] }] });
+  saveProfile(store, '43', { strategies: [{ slots: ['-1'] }] });
+  await worker.tick();
+  assert.deepEqual(clicks, ['adv:19']);
 });
 
 test('both modes start a scheduled Solo match only once while matchmaking is pending', async () => {

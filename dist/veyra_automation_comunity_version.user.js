@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.14.0
+// @version      0.14.1
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -7662,6 +7662,7 @@
     const { LEASE_KEY, TAB_KEY } = require('../../scheduler/engine');
     const logic = require('./pvp-logic');
     const { playerKey } = require('../pvp/skill-catalog');
+    const { readProfile } = require('../pvp/strategy-store');
 
     const ROUTE_ID = 'pvp';
     const LOBBY_PATH = '/pvp.php';
@@ -8267,10 +8268,10 @@
           runtime.rejected.clear();
         }
         if (!runtime.player) runtime.player = playerKey(doc, win);
-        const profile = settings.profiles[runtime.player];
-        const strategy = profile?.strategies[profile.active];
-        const rotation = strategy?.slots.filter(Boolean) || [];
-        const key = JSON.stringify([runtime.player, profile?.active, rotation, strategy?.fallback]);
+        const profile = readProfile(store, runtime.player, settings);
+        const strategy = profile.strategies[profile.active];
+        const rotation = strategy.slots.filter(Boolean);
+        const key = JSON.stringify([runtime.player, profile.active, rotation, strategy.fallback]);
         if (key !== runtime.rotationKey) {
           runtime.rotationKey = key;
           runtime.cursor = 0;
@@ -8278,7 +8279,7 @@
         }
         settlePendingAction(turn);
         if (!isOwnActionableTurn(turn) || runtime.handledTurnKey === turn.key) return;
-        await actOnTurn(turn, rotation, strategy?.fallback);
+        await actOnTurn(turn, rotation, strategy.fallback);
       }
 
       async function tick() {
@@ -26935,6 +26936,31 @@
       _test: { populateSkillsInPage },
     });
   },
+  "features/pvp/strategy-store.js": function (module, exports, require) {
+    'use strict';
+
+    const { normalizeProfile } = require('../automation/pvp-logic');
+
+    // Older scheduler tabs rewrite the shared configuration without PvP profiles.
+    // Keep each character's strategy independent of those writes.
+    function profileKey(player) {
+      return 'veyra:pvp:solo-strategies:v1:' + player;
+    }
+
+    function readProfile(store, player, settings) {
+      const saved = player && store?.read?.(profileKey(player));
+      const fallback = settings?.profiles?.[player];
+      if (Array.isArray(saved?.strategies)) return normalizeProfile(saved);
+      return normalizeProfile(fallback);
+    }
+
+    function saveProfile(store, player, profile) {
+      if (!player || !store?.write) return false;
+      return store.write(profileKey(player), normalizeProfile(profile));
+    }
+
+    module.exports = { readProfile, saveProfile };
+  },
   "features/runner.js": function (module, exports, require) {
     'use strict';
 
@@ -30685,6 +30711,7 @@
 
     const { normalizeProfile } = require('../features/automation/pvp-logic');
     const { playerKey, readCatalog, skillOptions } = require('../features/pvp/skill-catalog');
+    const { readProfile, saveProfile } = require('../features/pvp/strategy-store');
 
     const DEFAULT_MODE = 'autoplay';
     const MODES = Object.freeze([
@@ -30712,7 +30739,14 @@
         field.appendChild(item);
       }
       field.value = value;
-      field.addEventListener('change', () => change(field.value));
+      let previous = field.value;
+      const commit = () => {
+        if (field.value === previous) return;
+        previous = field.value;
+        change(previous);
+      };
+      field.addEventListener('input', commit);
+      field.addEventListener('change', commit);
       parent.appendChild(title);
       parent.appendChild(field);
     }
@@ -30727,14 +30761,19 @@
         hint('Waiting for player details. Open the PvP lobby to configure this character.');
         return;
       }
-      const profile = normalizeProfile(ctx.settings.profiles?.[player]);
+      const profile = readProfile(ctx.store, player, ctx.settings);
       const strategy = profile.strategies[profile.active];
+      const status = ctx.make('div', { className: ctx.cls('hint') });
+      status.setAttribute('role', 'status');
       const save = (mutate) => {
+        const current = readProfile(ctx.store, player, ctx.settings);
+        mutate(current);
+        const saved = saveProfile(ctx.store, player, current);
         ctx.settings = ctx.updateSettings((settings) => {
-          const current = normalizeProfile(settings.profiles[player]);
-          mutate(current);
           settings.profiles[player] = current;
         });
+        status.textContent = saved ? 'Strategy saved.' : 'Could not save the separate strategy. Check browser storage.';
+        status.style.color = saved ? '#83d9b0' : '#ffabb2';
       };
       addSelect(ctx, card, 'strategy', 'Active strategy', profile.strategies.map((_, index) => ({
         id: String(index),
@@ -30743,7 +30782,9 @@
         save((current) => { current.active = Number(value); });
         ctx.rerender();
       });
-      hint('Saved automatically for this character. Each fight starts at the first filled slot. An empty rotation uses Slash.');
+      hint('Each fight starts at the first filled slot. An empty rotation uses Slash.');
+      status.textContent = 'Changes are saved automatically for this character.';
+      card.appendChild(status);
       addSelect(ctx, card, 'fallback', 'When a skill is unavailable', [
         { id: 'skip', label: 'Try next skills, then Slash' },
         { id: 'wait', label: 'Use Slash until this skill is ready' },
@@ -33391,6 +33432,9 @@
           renderStandardSettings(ctx, routeConfig);
           route.renderSettings?.(ctx);
         });
+        // The local PvP catalog is already complete. Rebuilding the drawer after
+        // a background fetch can replace a select while its picker is open.
+        if (routeId === 'pvp' && pvpCatalog.readCatalog(doc).size) return;
         void refreshClassCatalog().then((changed) => {
           if (changed && state.subRouteId === routeId) openRouteSettings(routeId);
         });

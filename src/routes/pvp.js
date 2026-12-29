@@ -2,6 +2,7 @@
 
 const { normalizeProfile } = require('../features/automation/pvp-logic');
 const { playerKey, readCatalog, skillOptions } = require('../features/pvp/skill-catalog');
+const { readProfile, saveProfile } = require('../features/pvp/strategy-store');
 
 const DEFAULT_MODE = 'autoplay';
 const MODES = Object.freeze([
@@ -29,7 +30,14 @@ function addSelect(ctx, parent, id, label, options, value, change) {
     field.appendChild(item);
   }
   field.value = value;
-  field.addEventListener('change', () => change(field.value));
+  let previous = field.value;
+  const commit = () => {
+    if (field.value === previous) return;
+    previous = field.value;
+    change(previous);
+  };
+  field.addEventListener('input', commit);
+  field.addEventListener('change', commit);
   parent.appendChild(title);
   parent.appendChild(field);
 }
@@ -44,14 +52,19 @@ function renderStrategies(ctx) {
     hint('Waiting for player details. Open the PvP lobby to configure this character.');
     return;
   }
-  const profile = normalizeProfile(ctx.settings.profiles?.[player]);
+  const profile = readProfile(ctx.store, player, ctx.settings);
   const strategy = profile.strategies[profile.active];
+  const status = ctx.make('div', { className: ctx.cls('hint') });
+  status.setAttribute('role', 'status');
   const save = (mutate) => {
+    const current = readProfile(ctx.store, player, ctx.settings);
+    mutate(current);
+    const saved = saveProfile(ctx.store, player, current);
     ctx.settings = ctx.updateSettings((settings) => {
-      const current = normalizeProfile(settings.profiles[player]);
-      mutate(current);
       settings.profiles[player] = current;
     });
+    status.textContent = saved ? 'Strategy saved.' : 'Could not save the separate strategy. Check browser storage.';
+    status.style.color = saved ? '#83d9b0' : '#ffabb2';
   };
   addSelect(ctx, card, 'strategy', 'Active strategy', profile.strategies.map((_, index) => ({
     id: String(index),
@@ -60,7 +73,9 @@ function renderStrategies(ctx) {
     save((current) => { current.active = Number(value); });
     ctx.rerender();
   });
-  hint('Saved automatically for this character. Each fight starts at the first filled slot. An empty rotation uses Slash.');
+  hint('Each fight starts at the first filled slot. An empty rotation uses Slash.');
+  status.textContent = 'Changes are saved automatically for this character.';
+  card.appendChild(status);
   addSelect(ctx, card, 'fallback', 'When a skill is unavailable', [
     { id: 'skip', label: 'Try next skills, then Slash' },
     { id: 'wait', label: 'Use Slash until this skill is ready' },

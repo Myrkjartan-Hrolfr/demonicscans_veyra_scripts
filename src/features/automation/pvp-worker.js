@@ -14,6 +14,7 @@ const { CONFIG_KEY, normalizeConfig } = require('../../scheduler/config');
 const { LEASE_KEY, TAB_KEY } = require('../../scheduler/engine');
 const logic = require('./pvp-logic');
 const { playerKey } = require('../pvp/skill-catalog');
+const { readProfile } = require('../pvp/strategy-store');
 
 const ROUTE_ID = 'pvp';
 const LOBBY_PATH = '/pvp.php';
@@ -619,10 +620,10 @@ function createPvpWorker({
       runtime.rejected.clear();
     }
     if (!runtime.player) runtime.player = playerKey(doc, win);
-    const profile = settings.profiles[runtime.player];
-    const strategy = profile?.strategies[profile.active];
-    const rotation = strategy?.slots.filter(Boolean) || [];
-    const key = JSON.stringify([runtime.player, profile?.active, rotation, strategy?.fallback]);
+    const profile = readProfile(store, runtime.player, settings);
+    const strategy = profile.strategies[profile.active];
+    const rotation = strategy.slots.filter(Boolean);
+    const key = JSON.stringify([runtime.player, profile.active, rotation, strategy.fallback]);
     if (key !== runtime.rotationKey) {
       runtime.rotationKey = key;
       runtime.cursor = 0;
@@ -630,7 +631,7 @@ function createPvpWorker({
     }
     settlePendingAction(turn);
     if (!isOwnActionableTurn(turn) || runtime.handledTurnKey === turn.key) return;
-    await actOnTurn(turn, rotation, strategy?.fallback);
+    await actOnTurn(turn, rotation, strategy.fallback);
   }
 
   async function tick() {

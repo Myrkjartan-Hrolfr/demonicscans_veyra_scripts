@@ -4,7 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const pvp = require('../src/routes/pvp');
-const { createDefaultConfig, normalizeConfig } = require('../src/scheduler/config');
+const { CONFIG_KEY, createDefaultConfig, normalizeConfig } = require('../src/scheduler/config');
+const { createJsonStore } = require('../src/core/storage');
+const { createSchedulerEngine } = require('../src/scheduler/engine');
+const { createSchedulerUi, UI_ID } = require('../src/scheduler/ui');
 
 function makeElement(tagName, options = {}) {
   const listeners = new Map();
@@ -16,7 +19,14 @@ function makeElement(tagName, options = {}) {
     type: options.type || '',
     children: [],
     attributes: {},
+    dataset: {},
     style: {},
+    append(...children) {
+      this.children.push(...children);
+    },
+    replaceChildren(...children) {
+      this.children = children;
+    },
     appendChild(child) {
       this.children.push(child);
       return child;
@@ -152,4 +162,61 @@ test('three independent rotations use the player skill options without importing
   const saved = normalizeConfig({ version: 1, routes: { pvp: { settings } } }).routes.pvp.settings;
   assert.equal(saved.profiles['42'].strategies[2].slots[5], '0');
   assert.equal(saved.profiles['42'].active, 0);
+});
+
+test('Back and reopening PvP keep the rotation even if another tab rewrites the scheduler config', () => {
+  const values = new Map();
+  const store = createJsonStore({
+    getItem: (key) => values.get(key),
+    setItem: (key, value) => values.set(key, value),
+  });
+  function openMenu() {
+    const body = makeElement('body');
+    const find = (node, id) => node.id === id ? node : node.children.map((child) => find(child, id)).find(Boolean);
+    const doc = {
+      body,
+      createElement: makeElement,
+      getElementById: (id) => find(body, id),
+      querySelector(selector) {
+        if (selector.includes('small-ava')) return { getAttribute: () => '/images/user_42_avatar.webp' };
+        if (selector.startsWith('#pattern-solo ')) return { options: [{ value: 'adv:19', textContent: 'Death Mark' }] };
+        return null;
+      },
+    };
+    const win = { document: doc };
+    const ui = createSchedulerUi({ doc, win, store });
+    ui.mount(createSchedulerEngine({ win, store, ui }));
+    const field = (key) => doc.getElementById(UI_ID + '-' + key);
+    field('route-pvp-settings').dispatch('click');
+    return field;
+  }
+  const field = openMenu();
+  function change(name, value, event = 'change') {
+    const select = field('pvp-' + name);
+    select.value = value;
+    select.dispatch(event);
+  }
+  change('strategy', '1');
+  change('skill-0', 'adv:19', 'input');
+  field('sub-back').dispatch('click');
+  field('route-pvp-settings').dispatch('click');
+  assert.equal(field('pvp-skill-0').value, 'adv:19');
+  change('skill-1', '0');
+  change('fallback', 'wait');
+  field('sub-back').dispatch('click');
+  field('route-pvp-settings').dispatch('click');
+  assert.equal(field('pvp-skill-0').value, 'adv:19');
+  const config = store.read(CONFIG_KEY);
+  delete config.routes.pvp.settings.profiles;
+  store.write(CONFIG_KEY, config);
+  const reopened = openMenu();
+  assert.equal(reopened('pvp-strategy').value, '1');
+  assert.equal(reopened('pvp-skill-0').value, 'adv:19');
+  assert.equal(reopened('pvp-skill-1').value, '0');
+  assert.equal(reopened('pvp-fallback').value, 'wait');
+  reopened('pvp-skill-0').value = '';
+  reopened('pvp-skill-0').dispatch('change');
+  const cleared = openMenu();
+  assert.equal(cleared('pvp-skill-0').value, '');
+  assert.equal(cleared('pvp-skill-1').value, '0');
 });

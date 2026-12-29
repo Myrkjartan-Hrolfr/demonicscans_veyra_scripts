@@ -498,6 +498,9 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
       renderStandardSettings(ctx, routeConfig);
       route.renderSettings?.(ctx);
     });
+    // The local PvP catalog is already complete. Rebuilding the drawer after
+    // a background fetch can replace a select while its picker is open.
+    if (routeId === 'pvp' && pvpCatalog.readCatalog(doc).size) return;
     void refreshClassCatalog().then((changed) => {
       if (changed && state.subRouteId === routeId) openRouteSettings(routeId);
     });
