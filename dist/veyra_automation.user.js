@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation
 // @namespace    local.veyra.automation
-// @version      0.14.1
+// @version      0.14.4
 // @description  Schedules and automates Veyra pages from one menu (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -638,7 +638,7 @@
       return isValid(normalizedFallback) ? normalizedFallback : '3b';
     }
 
-    // Additional phase damage may intentionally be zero. Keep the same compact
+    // Multi-phase damage may intentionally be zero. Keep the same compact
     // input format as normal damage targets while accepting that one extra value.
     function normalizeAdditionalDamageTarget(value, fallback = '0') {
       const isValid = (candidate) => {
@@ -914,6 +914,8 @@
   "core/settings.js": function (module, exports, require) {
     'use strict';
 
+    const { parseGameNumber } = require('./numbers');
+
     // Feature settings are stored one value per localStorage key as JSON, the
     // same format veyra-hud's Storage.get/set used. Keeping its keys
     // ("ui-improvements:*") preserves existing user settings.
@@ -928,7 +930,7 @@
           if (value === false || value === 'false') return false;
           return fallback;
         case 'number': {
-          const number = Number(value);
+          const number = definition.format === 'damage' ? parseGameNumber(value) : Number(value);
           if (value === '' || value === null || !Number.isFinite(number)) return fallback;
           const min = definition.min ?? -Infinity;
           const max = definition.max ?? Infinity;
@@ -2411,6 +2413,7 @@
     // everything here is unit-testable.
 
     const { formatGameNumber, parseGameNumber } = require('../../core/numbers');
+    const { normalizeBossDamage } = require('../../routes/boss-settings');
     const protocol = require('../../core/protocol');
     const wave3 = require('../../routes/wave3');
     const olympus = require('../../routes/olympus');
@@ -2539,6 +2542,11 @@
         };
       }
       const useCombined = target?.phased === true && ascended === true;
+      // Phase 3 normally adds to the Phase 1 total. A zero increment must
+      // never cause an attack to make up missing Phase 1 damage.
+      if (useCombined && target.phase3DamageValue === 0) {
+        return { phase: 3, damage: '0', damageValue: 0 };
+      }
       const phaseOneActual = Number(target?.phase1ActualDamageValue);
       const phaseOneBase = Number.isFinite(phaseOneActual) && phaseOneActual > 0
         ? phaseOneActual
@@ -2547,7 +2555,7 @@
         ? phaseOneBase + Number(target?.phase3DamageValue || 0)
         : Number(target?.phase1DamageValue ?? target?.damageValue);
       const fallback = Number(target?.damageValue) || 0;
-      const damageValue = Number.isFinite(value) && value > 0 ? value : fallback;
+      const damageValue = Number.isFinite(value) && value >= 0 ? value : fallback;
       const damage = useCombined
         ? formatGameNumber(damageValue)
         : String(target?.phase1Damage || target?.damage || formatGameNumber(damageValue));
@@ -2580,8 +2588,8 @@
       const plan = [];
       for (const domain of allDomains(routeId)) {
         const makeTarget = (boss, saved, settingsGroup) => {
-          const phase1Damage = String(saved?.damage || boss.defaultDamage || '3b');
-          const phase1DamageValue = parseGameNumber(phase1Damage) || parseGameNumber(boss.defaultDamage) || 3e9;
+          const phase1Damage = normalizeBossDamage(boss, saved?.damage);
+          const phase1DamageValue = parseGameNumber(phase1Damage);
           const phased = boss.phase3 === true;
           const continuousPhases = boss.phase2 === true;
           const phase2Damage = continuousPhases
@@ -2756,6 +2764,9 @@
 
     function needsWork(match) {
       if (!match) return false;
+      if (match.damageValue === 0 && (match.phased || match.continuousPhases)) {
+        return match.joined !== true;
+      }
       if (!Number.isFinite(match.damageValue) || match.damageValue <= 0) return false;
       if (match.joined === false) return true;
       return !reachedTarget(match.userDamage, match.damageValue);
@@ -2907,13 +2918,14 @@
     function normalizeTarget(value) {
       if (!value || typeof value !== 'object') return null;
       const monsterId = String(value.monsterId || '').trim();
-      const damageValue = Number(value.damageValue);
-      if (!monsterId || !Number.isFinite(damageValue) || damageValue <= 0) return null;
       const phased = value.phased === true;
       const continuousPhases = value.continuousPhases === true;
+      const damageValue = Number(value.damageValue ?? NaN);
+      if (!monsterId || !Number.isFinite(damageValue) || damageValue < 0) return null;
+      if (damageValue === 0 && !phased && !continuousPhases) return null;
       const wavePhase = continuousPhases && value.wavePhase === 2 ? 2 : 1;
-      const phase1DamageValue = Number(value.phase1DamageValue);
-      const normalizedPhase1 = Number.isFinite(phase1DamageValue) && phase1DamageValue > 0
+      const phase1DamageValue = Number(value.phase1DamageValue ?? NaN);
+      const normalizedPhase1 = Number.isFinite(phase1DamageValue) && phase1DamageValue >= 0
         ? phase1DamageValue
         : damageValue;
       const phase3DamageValue = Number(value.phase3DamageValue);
@@ -2947,7 +2959,7 @@
         wavePhase,
         damage: formatGameNumber(effectiveCombinedValue),
         damageValue: effectiveCombinedValue,
-        phase1Damage: String(value.phase1Damage || value.damage || formatGameNumber(normalizedPhase1)),
+        phase1Damage: String(value.phase1Damage ?? formatGameNumber(normalizedPhase1)),
         phase1DamageValue: normalizedPhase1,
         phase2Damage: String(value.phase2Damage ?? '0'),
         phase2DamageValue: normalizedPhase2,
@@ -3856,7 +3868,7 @@
           // grows with every Phase 3 attack.
           run = captureActualPhaseOneDamage(run, t, true);
         }
-        if (phaseDuel && run.target.phased) {
+        if (phaseDuel && run.target.phased && run.target.phase3DamageValue > 0) {
           if (phaseDuel.activeId !== run.target.monsterId) {
             saveRun(
               logic.failTarget(
@@ -3884,7 +3896,13 @@
 
         if (run.phase !== 'battle') run = saveRun(logic.setPhase(run, 'battle', t));
 
-        const damageTarget = logic.battleDamageTarget(run.target, ascended);
+        // At the duel gate the next damage phase is Phase 3. With a zero
+        // target there is no need to enter the duel or attack the boss.
+        const damageTarget = logic.battleDamageTarget(run.target, ascended || Boolean(phaseDuel));
+        if (doc.documentElement?.dataset) {
+          if (damageTarget.damageValue === 0) doc.documentElement.dataset.veyraJoinOnly = '1';
+          else delete doc.documentElement.dataset.veyraJoinOnly;
+        }
 
         if (rt.fight) {
           checkFight();
@@ -3892,6 +3910,12 @@
         }
         publish(run.routeId, run.visitId, 'busy', false, rt.lastLog || `Preparing the fight against ${run.target.name}.`);
         if (!rt.fightStarting) startFight(run, damageTarget);
+      }
+
+      function finishJoinOnly(run, t) {
+        const completed = saveRun(logic.completeTarget(run, t));
+        log(`Joined ${run.target.name}. Zero damage requested, returning without attacking.`);
+        returnToHub(completed);
       }
 
       function startFight(run, damageTarget) {
@@ -3903,6 +3927,12 @@
             const joinControl = dom.findBattleJoinControl(doc);
             if (joinControl) {
               await joinOnBattlePage(run, joinControl);
+              return;
+            }
+
+            // Monster Auto Battle interprets zero as unlimited damage.
+            if (damageTarget.damageValue === 0) {
+              finishJoinOnly(run, now());
               return;
             }
 
@@ -4247,6 +4277,10 @@
           return;
         }
 
+        if (run.target.phase3DamageValue === 0) {
+          finishJoinOnly(run, t);
+          return;
+        }
         if (run.phase !== 'duel') run = saveRun(logic.setPhase(run, 'duel', t));
         publish(run.routeId, run.visitId, 'busy', false, rt.lastLog || `Fighting ${run.target.name}'s Phase 2 duel.`);
         if (!rt.actionPending) runPhaseDuelStep(run);
@@ -12520,6 +12554,11 @@
         if (state.running || !state.card) return;
         const resumeData = resumeStore.load();
         if (!resumeData) return;
+        // A previous potion reload must not start attacks during a join-only visit.
+        if (doc.documentElement?.dataset?.veyraJoinOnly === '1') {
+          resumeStore.clear();
+          return;
+        }
         if (resumeData.monsterKey !== getMonsterKey()) {
           resumeStore.clear();
           setStatus('Auto-battle was not resumed because the monster changed.');
@@ -12691,7 +12730,7 @@
             </label>
             <label class="mab-field">
               <span>Total monster damage target <small>Includes damage dealt before Start. 0 means unlimited.</small></span>
-              <input id="mabTarget" type="text" inputmode="decimal" autocomplete="off" placeholder="5b or 5,000,000,000">
+              <input id="mabTarget" type="text" inputmode="text" autocomplete="off" placeholder="5b or 5,000,000,000">
             </label>
             <label class="mab-field">
               <span>Delay between attacks in ms</span>
@@ -12989,7 +13028,8 @@
 
       function formatTargetInput(input) {
         const original = input.value;
-        if (/[kmbtq]$/i.test(original.trim())) return;
+        // Keep an unfinished decimal intact until the user can type the suffix.
+        if (/[.,]/.test(original) || /[kmbtq]$/i.test(original.trim())) return;
         const cursor = input.selectionStart ?? original.length;
         const formatted = formatTargetDisplay(original);
         input.value = formatted;
@@ -27958,7 +27998,7 @@
     // counter, Heal button, auto farm buttons in the header and Join links on
     // alive auto-summon bosses.
 
-    const { parseFraction } = require('../../core/numbers');
+    const { parseFraction, parseGameNumber } = require('../../core/numbers');
     const { addStyle, debounce, isWavePage, make, monsterCards } = require('./common');
 
     const GROUP = 'Wave page';
@@ -28168,6 +28208,40 @@
       },
     });
 
+    // The game's group, individual and new-target forms all send MIN_DAMAGE
+    // directly from input.value. Expand shorthand before the native Save handler.
+    const autoFarmDamageFeature = Object.freeze({
+      id: 'wave-auto-farm-damage',
+      group: GROUP,
+      settings: [],
+      matches: isWavePage,
+
+      run({ doc }) {
+        const selector = 'input.afTMin, input.grp-min, input#afAddMin';
+        const prepare = (input) => {
+          if (input.type !== 'number') return;
+          input.type = 'text';
+          input.inputMode = 'text';
+          input.placeholder = '500m or 3b';
+          let previous = input.value;
+          const commit = () => {
+            const damage = parseGameNumber(input.value);
+            input.value = damage === null ? previous : String(damage);
+            previous = input.value;
+          };
+          input.addEventListener('change', commit);
+          input.addEventListener('blur', commit);
+        };
+        for (const input of doc.querySelectorAll(selector)) prepare(input);
+        // The site can rebuild the grouped view after the initial render.
+        const onFocus = (event) => {
+          if (event.target?.matches?.(selector)) prepare(event.target);
+        };
+        doc.addEventListener?.('pointerdown', onFocus, true);
+        doc.addEventListener?.('focus', onFocus, true);
+      },
+    });
+
     const bossJoinLinksFeature = Object.freeze({
       id: 'wave-boss-join-links',
       group: GROUP,
@@ -28197,6 +28271,7 @@
       FLASH_HP_BAR,
       IN_BATTLE_COUNT,
       autoFarmButtonsFeature,
+      autoFarmDamageFeature,
       bossJoinLinksFeature,
       countJoinedAlive,
       features: [
@@ -28204,6 +28279,7 @@
         inBattleCountFeature,
         healButtonFeature,
         autoFarmButtonsFeature,
+        autoFarmDamageFeature,
         bossJoinLinksFeature,
       ],
       findHpRow,
@@ -28277,8 +28353,9 @@
 
     const DAMAGE_LIMIT = Object.freeze({
       key: 'ui-improvements:damageLimitValue',
-      label: 'Damage limit',
+      label: 'Damage limit (e.g. 500m, 3b)',
       type: 'number',
+      format: 'damage',
       default: 0,
       min: 0,
       visibleIf: (get) => get(ENABLE_STRATEGY.key) === true && get(USE_DAMAGE_LIMIT.key) === true,
@@ -28309,7 +28386,7 @@
       #${MODAL_ID} .vs-option { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       #${MODAL_ID} .vs-option label { cursor:pointer; }
       #${MODAL_ID} .vs-option input[type=checkbox] { width:18px; height:18px; margin:0; }
-      #${MODAL_ID} .vs-option input[type=number] { width:120px; padding:6px; border-radius:4px; border:1px solid #2d3154;
+      #${MODAL_ID} .vs-option input:not([type=checkbox]) { width:120px; padding:6px; border-radius:4px; border:1px solid #2d3154;
         background:#2d3154; color:#e6e8ff; font-size:14px; }
       #${MODAL_ID} .vs-footer { margin-top:14px; display:flex; justify-content:flex-end; gap:8px; }
       #${MODAL_ID} .vs-footer button { min-height:36px; padding:6px 14px; }
@@ -28578,7 +28655,7 @@
           'Use damage limit (useful for crits)',
           ctx.setting(USE_DAMAGE_LIMIT.key) === true,
           ctx.setting(DAMAGE_LIMIT.key),
-          { min: '0', step: '1' },
+          { type: 'text', inputmode: 'text', placeholder: '500m or 3b' },
           (checked) => ctx.setSetting(USE_DAMAGE_LIMIT.key, checked),
           (value) => ctx.setSetting(DAMAGE_LIMIT.key, value),
         );
@@ -28868,6 +28945,11 @@
       return skills.length > 0 ? skills : [...fallback];
     }
 
+    function normalizeBossDamage(boss, value) {
+      const normalize = boss.phase2 || boss.phase3 ? normalizeAdditionalDamageTarget : normalizeDamageTarget;
+      return normalize(value, boss.defaultDamage);
+    }
+
     // bossList: [{ id, name, defaultDamage, defaultEnabled }]
     function normalizeBossSettings(value, bossList) {
       const bosses = {};
@@ -28877,7 +28959,7 @@
           // Names identify the boss on the page and must not come from storage.
           name: boss.name,
           enabled: typeof saved?.enabled === 'boolean' ? saved.enabled : boss.defaultEnabled !== false,
-          damage: normalizeDamageTarget(saved?.damage, boss.defaultDamage),
+          damage: normalizeBossDamage(boss, saved?.damage),
           specificPatternEnabled: saved?.specificPatternEnabled === true,
           specificPattern: normalizePattern(saved?.specificPattern),
         };
@@ -28991,10 +29073,10 @@
               : 'Damage target (e.g. 500m, 3b)',
             value: bossSettings.damage,
             placeholder: boss.defaultDamage,
-            inputMode: 'decimal',
+            inputMode: 'text',
             onChange(value) {
               const next = ctx.updateSettings((settings) => {
-                settings.bosses[boss.id].damage = normalizeDamageTarget(value, boss.defaultDamage);
+                settings.bosses[boss.id].damage = normalizeBossDamage(boss, value);
               });
               ctx.settings = next;
               updateCombinedHint(next.bosses[boss.id]);
@@ -29010,7 +29092,7 @@
               label: `Phase ${phaseNumber} damage target (e.g. 500m, 4b)`,
               value: bossSettings[damageKey],
               placeholder: defaultDamage || '0',
-              inputMode: 'decimal',
+              inputMode: 'text',
               onChange(value) {
                 const next = ctx.updateSettings((settings) => {
                   settings.bosses[boss.id][damageKey] = normalizeAdditionalDamageTarget(
@@ -29029,7 +29111,8 @@
               const additional = parseGameNumber(settings?.[damageKey]) || 0;
               combinedHint.textContent =
                 `Phase 1 target: ${formatGameNumber(phase1)}. Phase ${phaseNumber} target: ` +
-                `${formatGameNumber(additional)}. Combined target: ${formatGameNumber(phase1 + additional)}.`;
+                `${formatGameNumber(additional)}. Combined target: ${formatGameNumber(phase1 + additional)}. ` +
+                'Set a phase to 0 to join and open the battle without attacking.';
             };
             updateCombinedHint(bossSettings);
             ctx.container.appendChild(combinedHint);
@@ -29041,6 +29124,7 @@
     module.exports = {
       MAX_SKILLS,
       STANDARD_SKILLS,
+      normalizeBossDamage,
       normalizeBossSettings,
       normalizeSkills,
       renderBossSettings,
@@ -29483,7 +29567,7 @@
         const damage = ctx.make('input', { id: damageId, className: ctx.cls('input'), type: 'text' });
         damage.value = target.damage;
         damage.placeholder = 'e.g. 3m';
-        damage.inputMode = 'decimal';
+        damage.inputMode = 'text';
         damage.autocomplete = 'off';
         damageGroup.hidden = target.mode !== 'custom';
         damageGroup.appendChild(damageLabel);
@@ -30118,7 +30202,7 @@
             label: 'Damage target per monster (e.g. 1m, 500m)',
             value: saved.damage,
             placeholder: monster.defaultDamage || '1m',
-            inputMode: 'decimal',
+            inputMode: 'text',
             onChange(value) {
               const next = ctx.updateSettings((settings) => {
                 settings.monsters[monster.id].damage = normalizeDamageTarget(
@@ -30648,7 +30732,7 @@
         });
         damageInput.value = target.damage;
         damageInput.placeholder = 'e.g. 3m';
-        damageInput.inputMode = 'decimal';
+        damageInput.inputMode = 'text';
         damageGroup.hidden = target.mode !== 'custom';
         damageGroup.appendChild(damageLabel);
         damageGroup.appendChild(damageInput);
@@ -31312,7 +31396,7 @@
         });
         damageInput.value = target.damage;
         damageInput.placeholder = 'e.g. 3m';
-        damageInput.inputMode = 'decimal';
+        damageInput.inputMode = 'text';
         damageInput.autocomplete = 'off';
         damageGroup.hidden = target.mode !== 'custom';
         damageGroup.appendChild(damageLabel);
@@ -33558,12 +33642,13 @@
               input.appendChild(element);
             }
           } else {
+            const numeric = definition.type === 'number' && definition.format !== 'damage';
             input = make('input', {
               className: cls('input'),
-              type: definition.type === 'number' ? 'number' : 'text',
+              type: numeric ? 'number' : 'text',
             });
             input.autocomplete = 'off';
-            if (definition.type === 'number') {
+            if (numeric) {
               input.inputMode = 'decimal';
               if (definition.min !== undefined) input.min = String(definition.min);
               if (definition.max !== undefined) input.max = String(definition.max);

@@ -638,7 +638,7 @@ function createBossWorker({
       // grows with every Phase 3 attack.
       run = captureActualPhaseOneDamage(run, t, true);
     }
-    if (phaseDuel && run.target.phased) {
+    if (phaseDuel && run.target.phased && run.target.phase3DamageValue > 0) {
       if (phaseDuel.activeId !== run.target.monsterId) {
         saveRun(
           logic.failTarget(
@@ -666,7 +666,13 @@ function createBossWorker({
 
     if (run.phase !== 'battle') run = saveRun(logic.setPhase(run, 'battle', t));
 
-    const damageTarget = logic.battleDamageTarget(run.target, ascended);
+    // At the duel gate the next damage phase is Phase 3. With a zero
+    // target there is no need to enter the duel or attack the boss.
+    const damageTarget = logic.battleDamageTarget(run.target, ascended || Boolean(phaseDuel));
+    if (doc.documentElement?.dataset) {
+      if (damageTarget.damageValue === 0) doc.documentElement.dataset.veyraJoinOnly = '1';
+      else delete doc.documentElement.dataset.veyraJoinOnly;
+    }
 
     if (rt.fight) {
       checkFight();
@@ -674,6 +680,12 @@ function createBossWorker({
     }
     publish(run.routeId, run.visitId, 'busy', false, rt.lastLog || `Preparing the fight against ${run.target.name}.`);
     if (!rt.fightStarting) startFight(run, damageTarget);
+  }
+
+  function finishJoinOnly(run, t) {
+    const completed = saveRun(logic.completeTarget(run, t));
+    log(`Joined ${run.target.name}. Zero damage requested, returning without attacking.`);
+    returnToHub(completed);
   }
 
   function startFight(run, damageTarget) {
@@ -685,6 +697,12 @@ function createBossWorker({
         const joinControl = dom.findBattleJoinControl(doc);
         if (joinControl) {
           await joinOnBattlePage(run, joinControl);
+          return;
+        }
+
+        // Monster Auto Battle interprets zero as unlimited damage.
+        if (damageTarget.damageValue === 0) {
+          finishJoinOnly(run, now());
           return;
         }
 
@@ -1029,6 +1047,10 @@ function createBossWorker({
       return;
     }
 
+    if (run.target.phase3DamageValue === 0) {
+      finishJoinOnly(run, t);
+      return;
+    }
     if (run.phase !== 'duel') run = saveRun(logic.setPhase(run, 'duel', t));
     publish(run.routeId, run.visitId, 'busy', false, rt.lastLog || `Fighting ${run.target.name}'s Phase 2 duel.`);
     if (!rt.actionPending) runPhaseDuelStep(run);

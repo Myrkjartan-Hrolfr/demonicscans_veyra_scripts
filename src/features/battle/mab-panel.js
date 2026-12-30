@@ -117,7 +117,7 @@ const TEMPLATE = `
         </label>
         <label class="mab-field">
           <span>Total monster damage target <small>Includes damage dealt before Start. 0 means unlimited.</small></span>
-          <input id="mabTarget" type="text" inputmode="decimal" autocomplete="off" placeholder="5b or 5,000,000,000">
+          <input id="mabTarget" type="text" inputmode="text" autocomplete="off" placeholder="5b or 5,000,000,000">
         </label>
         <label class="mab-field">
           <span>Delay between attacks in ms</span>
@@ -415,7 +415,8 @@ function createPanel(engine, doc) {
 
   function formatTargetInput(input) {
     const original = input.value;
-    if (/[kmbtq]$/i.test(original.trim())) return;
+    // Keep an unfinished decimal intact until the user can type the suffix.
+    if (/[.,]/.test(original) || /[kmbtq]$/i.test(original.trim())) return;
     const cursor = input.selectionStart ?? original.length;
     const formatted = formatTargetDisplay(original);
     input.value = formatted;

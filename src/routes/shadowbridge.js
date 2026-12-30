@@ -446,7 +446,7 @@ function renderSettings(ctx) {
     });
     damageInput.value = target.damage;
     damageInput.placeholder = 'e.g. 3m';
-    damageInput.inputMode = 'decimal';
+    damageInput.inputMode = 'text';
     damageInput.autocomplete = 'off';
     damageGroup.hidden = target.mode !== 'custom';
     damageGroup.appendChild(damageLabel);

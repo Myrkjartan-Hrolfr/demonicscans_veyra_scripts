@@ -381,6 +381,32 @@ test('joinMonster needs a user id', async () => {
 
 // ------------------------------------------------------- strategic attack
 
+test('damage limits accept suffixes without changing numeric delay settings', () => {
+  const settings = createSettingsStore(createJsonStore(createStorage()));
+  assert.equal(settings.set(strategic.DAMAGE_LIMIT, '1,5B'), 1_500_000_000);
+  assert.equal(settings.get(strategic.DAMAGE_LIMIT), 1_500_000_000);
+  assert.equal(settings.set(strategic.DAMAGE_LIMIT, '500m'), 500_000_000);
+  assert.equal(settings.set(strategic.WAIT_BUFFER, '3b'), strategic.WAIT_BUFFER.default);
+});
+
+test('Auto Farm accepts compact damage and passes ordinary digits to the game', () => {
+  const listeners = {};
+  const field = {
+    type: 'number', value: '1000',
+    addEventListener(event, callback) { listeners[event] = callback; },
+  };
+  page.autoFarmDamageFeature.run({ doc: { querySelectorAll: () => [field] } });
+  assert.equal(field.type, 'text');
+  assert.equal(field.inputMode, 'text');
+  field.value = '2,5B';
+  listeners.change();
+  listeners.blur();
+  assert.equal(field.value, '2500000000');
+  field.value = 'bad';
+  listeners.blur();
+  assert.equal(field.value, '2500000000');
+});
+
 test('strategy is stored as a JSON array through ctx.store', () => {
   const storage = createStorage({ 'ui-improvements:attackStrategy': '["slash","Legendary Slash","bogus"]' });
   const store = createJsonStore(storage);
@@ -420,6 +446,7 @@ test('wave features are registered and do nothing on a page without their elemen
     'wave-in-battle-count',
     'wave-heal-button',
     'wave-auto-farm-buttons',
+    'wave-auto-farm-damage',
     'wave-boss-join-links',
     'wave-strategic-attack',
   ]);

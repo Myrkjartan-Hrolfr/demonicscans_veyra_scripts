@@ -67,7 +67,7 @@ function normalizeDamageTarget(value, fallback = '3b') {
   return isValid(normalizedFallback) ? normalizedFallback : '3b';
 }
 
-// Additional phase damage may intentionally be zero. Keep the same compact
+// Multi-phase damage may intentionally be zero. Keep the same compact
 // input format as normal damage targets while accepting that one extra value.
 function normalizeAdditionalDamageTarget(value, fallback = '0') {
   const isValid = (candidate) => {

@@ -496,8 +496,18 @@ function createBattlePage({
     resumeStore: createResumeStore(sessionStorage, 'resume'),
   });
   engine.setCard(card);
-  return { engine, card, damageNode, hpNode, staminaNode, manaNode, localStorage };
+  return { engine, doc, card, damageNode, hpNode, staminaNode, manaNode, localStorage, sessionStorage };
 }
+
+test('a join-only phase discards a pending potion resume for the same monster', async () => {
+  const { engine, doc, sessionStorage } = createBattlePage();
+  doc.documentElement = { dataset: { veyraJoinOnly: '1' } };
+  const resume = createResumeStore(sessionStorage, 'resume');
+  resume.save({ monsterKey: engine.getMonsterKey() });
+  await engine.resumeAfterReload();
+  assert.equal(resume.load(), null);
+  assert.equal(engine.getState().running, false);
+});
 
 test('a start on a defeated monster finishes with reason defeated', async () => {
   const { engine } = createBattlePage({ hp: '0 / 100' });

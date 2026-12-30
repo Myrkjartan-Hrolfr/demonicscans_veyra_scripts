@@ -434,7 +434,7 @@ function renderSettings(ctx) {
     const damage = ctx.make('input', { id: damageId, className: ctx.cls('input'), type: 'text' });
     damage.value = target.damage;
     damage.placeholder = 'e.g. 3m';
-    damage.inputMode = 'decimal';
+    damage.inputMode = 'text';
     damage.autocomplete = 'off';
     damageGroup.hidden = target.mode !== 'custom';
     damageGroup.appendChild(damageLabel);

@@ -114,7 +114,7 @@ function renderMonsterFarmingSettings(ctx, sections) {
         label: 'Damage target per monster (e.g. 1m, 500m)',
         value: saved.damage,
         placeholder: monster.defaultDamage || '1m',
-        inputMode: 'decimal',
+        inputMode: 'text',
         onChange(value) {
           const next = ctx.updateSettings((settings) => {
             settings.monsters[monster.id].damage = normalizeDamageTarget(

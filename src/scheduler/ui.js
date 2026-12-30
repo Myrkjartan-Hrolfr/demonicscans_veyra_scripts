@@ -624,12 +624,13 @@ function createSchedulerUi({ doc, win, store = null, featureGroups = [], feature
           input.appendChild(element);
         }
       } else {
+        const numeric = definition.type === 'number' && definition.format !== 'damage';
         input = make('input', {
           className: cls('input'),
-          type: definition.type === 'number' ? 'number' : 'text',
+          type: numeric ? 'number' : 'text',
         });
         input.autocomplete = 'off';
-        if (definition.type === 'number') {
+        if (numeric) {
           input.inputMode = 'decimal';
           if (definition.min !== undefined) input.min = String(definition.min);
           if (definition.max !== undefined) input.max = String(definition.max);

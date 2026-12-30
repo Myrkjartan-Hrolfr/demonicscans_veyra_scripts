@@ -4,7 +4,7 @@
 // counter, Heal button, auto farm buttons in the header and Join links on
 // alive auto-summon bosses.
 
-const { parseFraction } = require('../../core/numbers');
+const { parseFraction, parseGameNumber } = require('../../core/numbers');
 const { addStyle, debounce, isWavePage, make, monsterCards } = require('./common');
 
 const GROUP = 'Wave page';
@@ -214,6 +214,40 @@ const autoFarmButtonsFeature = Object.freeze({
   },
 });
 
+// The game's group, individual and new-target forms all send MIN_DAMAGE
+// directly from input.value. Expand shorthand before the native Save handler.
+const autoFarmDamageFeature = Object.freeze({
+  id: 'wave-auto-farm-damage',
+  group: GROUP,
+  settings: [],
+  matches: isWavePage,
+
+  run({ doc }) {
+    const selector = 'input.afTMin, input.grp-min, input#afAddMin';
+    const prepare = (input) => {
+      if (input.type !== 'number') return;
+      input.type = 'text';
+      input.inputMode = 'text';
+      input.placeholder = '500m or 3b';
+      let previous = input.value;
+      const commit = () => {
+        const damage = parseGameNumber(input.value);
+        input.value = damage === null ? previous : String(damage);
+        previous = input.value;
+      };
+      input.addEventListener('change', commit);
+      input.addEventListener('blur', commit);
+    };
+    for (const input of doc.querySelectorAll(selector)) prepare(input);
+    // The site can rebuild the grouped view after the initial render.
+    const onFocus = (event) => {
+      if (event.target?.matches?.(selector)) prepare(event.target);
+    };
+    doc.addEventListener?.('pointerdown', onFocus, true);
+    doc.addEventListener?.('focus', onFocus, true);
+  },
+});
+
 const bossJoinLinksFeature = Object.freeze({
   id: 'wave-boss-join-links',
   group: GROUP,
@@ -243,6 +277,7 @@ module.exports = {
   FLASH_HP_BAR,
   IN_BATTLE_COUNT,
   autoFarmButtonsFeature,
+  autoFarmDamageFeature,
   bossJoinLinksFeature,
   countJoinedAlive,
   features: [
@@ -250,6 +285,7 @@ module.exports = {
     inBattleCountFeature,
     healButtonFeature,
     autoFarmButtonsFeature,
+    autoFarmDamageFeature,
     bossJoinLinksFeature,
   ],
   findHpRow,

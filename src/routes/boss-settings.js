@@ -33,6 +33,11 @@ function normalizeSkills(value, fallback = ['0']) {
   return skills.length > 0 ? skills : [...fallback];
 }
 
+function normalizeBossDamage(boss, value) {
+  const normalize = boss.phase2 || boss.phase3 ? normalizeAdditionalDamageTarget : normalizeDamageTarget;
+  return normalize(value, boss.defaultDamage);
+}
+
 // bossList: [{ id, name, defaultDamage, defaultEnabled }]
 function normalizeBossSettings(value, bossList) {
   const bosses = {};
@@ -42,7 +47,7 @@ function normalizeBossSettings(value, bossList) {
       // Names identify the boss on the page and must not come from storage.
       name: boss.name,
       enabled: typeof saved?.enabled === 'boolean' ? saved.enabled : boss.defaultEnabled !== false,
-      damage: normalizeDamageTarget(saved?.damage, boss.defaultDamage),
+      damage: normalizeBossDamage(boss, saved?.damage),
       specificPatternEnabled: saved?.specificPatternEnabled === true,
       specificPattern: normalizePattern(saved?.specificPattern),
     };
@@ -156,10 +161,10 @@ function renderBossSettings(ctx, sections) {
           : 'Damage target (e.g. 500m, 3b)',
         value: bossSettings.damage,
         placeholder: boss.defaultDamage,
-        inputMode: 'decimal',
+        inputMode: 'text',
         onChange(value) {
           const next = ctx.updateSettings((settings) => {
-            settings.bosses[boss.id].damage = normalizeDamageTarget(value, boss.defaultDamage);
+            settings.bosses[boss.id].damage = normalizeBossDamage(boss, value);
           });
           ctx.settings = next;
           updateCombinedHint(next.bosses[boss.id]);
@@ -175,7 +180,7 @@ function renderBossSettings(ctx, sections) {
           label: `Phase ${phaseNumber} damage target (e.g. 500m, 4b)`,
           value: bossSettings[damageKey],
           placeholder: defaultDamage || '0',
-          inputMode: 'decimal',
+          inputMode: 'text',
           onChange(value) {
             const next = ctx.updateSettings((settings) => {
               settings.bosses[boss.id][damageKey] = normalizeAdditionalDamageTarget(
@@ -194,7 +199,8 @@ function renderBossSettings(ctx, sections) {
           const additional = parseGameNumber(settings?.[damageKey]) || 0;
           combinedHint.textContent =
             `Phase 1 target: ${formatGameNumber(phase1)}. Phase ${phaseNumber} target: ` +
-            `${formatGameNumber(additional)}. Combined target: ${formatGameNumber(phase1 + additional)}.`;
+            `${formatGameNumber(additional)}. Combined target: ${formatGameNumber(phase1 + additional)}. ` +
+            'Set a phase to 0 to join and open the battle without attacking.';
         };
         updateCombinedHint(bossSettings);
         ctx.container.appendChild(combinedHint);
@@ -206,6 +212,7 @@ function renderBossSettings(ctx, sections) {
 module.exports = {
   MAX_SKILLS,
   STANDARD_SKILLS,
+  normalizeBossDamage,
   normalizeBossSettings,
   normalizeSkills,
   renderBossSettings,

@@ -1503,6 +1503,11 @@ function createEngine(options) {
     if (state.running || !state.card) return;
     const resumeData = resumeStore.load();
     if (!resumeData) return;
+    // A previous potion reload must not start attacks during a join-only visit.
+    if (doc.documentElement?.dataset?.veyraJoinOnly === '1') {
+      resumeStore.clear();
+      return;
+    }
     if (resumeData.monsterKey !== getMonsterKey()) {
       resumeStore.clear();
       setStatus('Auto-battle was not resumed because the monster changed.');

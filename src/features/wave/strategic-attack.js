@@ -58,8 +58,9 @@ const USE_DAMAGE_LIMIT = Object.freeze({
 
 const DAMAGE_LIMIT = Object.freeze({
   key: 'ui-improvements:damageLimitValue',
-  label: 'Damage limit',
+  label: 'Damage limit (e.g. 500m, 3b)',
   type: 'number',
+  format: 'damage',
   default: 0,
   min: 0,
   visibleIf: (get) => get(ENABLE_STRATEGY.key) === true && get(USE_DAMAGE_LIMIT.key) === true,
@@ -90,7 +91,7 @@ const CSS = `
   #${MODAL_ID} .vs-option { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   #${MODAL_ID} .vs-option label { cursor:pointer; }
   #${MODAL_ID} .vs-option input[type=checkbox] { width:18px; height:18px; margin:0; }
-  #${MODAL_ID} .vs-option input[type=number] { width:120px; padding:6px; border-radius:4px; border:1px solid #2d3154;
+  #${MODAL_ID} .vs-option input:not([type=checkbox]) { width:120px; padding:6px; border-radius:4px; border:1px solid #2d3154;
     background:#2d3154; color:#e6e8ff; font-size:14px; }
   #${MODAL_ID} .vs-footer { margin-top:14px; display:flex; justify-content:flex-end; gap:8px; }
   #${MODAL_ID} .vs-footer button { min-height:36px; padding:6px 14px; }
@@ -359,7 +360,7 @@ function createController(ctx) {
       'Use damage limit (useful for crits)',
       ctx.setting(USE_DAMAGE_LIMIT.key) === true,
       ctx.setting(DAMAGE_LIMIT.key),
-      { min: '0', step: '1' },
+      { type: 'text', inputmode: 'text', placeholder: '500m or 3b' },
       (checked) => ctx.setSetting(USE_DAMAGE_LIMIT.key, checked),
       (value) => ctx.setSetting(DAMAGE_LIMIT.key, value),
     );

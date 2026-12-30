@@ -1,5 +1,7 @@
 'use strict';
 
+const { parseGameNumber } = require('./numbers');
+
 // Feature settings are stored one value per localStorage key as JSON, the
 // same format veyra-hud's Storage.get/set used. Keeping its keys
 // ("ui-improvements:*") preserves existing user settings.
@@ -14,7 +16,7 @@ function coerceSetting(definition, value) {
       if (value === false || value === 'false') return false;
       return fallback;
     case 'number': {
-      const number = Number(value);
+      const number = definition.format === 'damage' ? parseGameNumber(value) : Number(value);
       if (value === '' || value === null || !Number.isFinite(number)) return fallback;
       const min = definition.min ?? -Infinity;
       const max = definition.max ?? Infinity;

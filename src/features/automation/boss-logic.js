@@ -5,6 +5,7 @@
 // everything here is unit-testable.
 
 const { formatGameNumber, parseGameNumber } = require('../../core/numbers');
+const { normalizeBossDamage } = require('../../routes/boss-settings');
 const protocol = require('../../core/protocol');
 const wave3 = require('../../routes/wave3');
 const olympus = require('../../routes/olympus');
@@ -133,6 +134,11 @@ function battleDamageTarget(target, ascended = false) {
     };
   }
   const useCombined = target?.phased === true && ascended === true;
+  // Phase 3 normally adds to the Phase 1 total. A zero increment must
+  // never cause an attack to make up missing Phase 1 damage.
+  if (useCombined && target.phase3DamageValue === 0) {
+    return { phase: 3, damage: '0', damageValue: 0 };
+  }
   const phaseOneActual = Number(target?.phase1ActualDamageValue);
   const phaseOneBase = Number.isFinite(phaseOneActual) && phaseOneActual > 0
     ? phaseOneActual
@@ -141,7 +147,7 @@ function battleDamageTarget(target, ascended = false) {
     ? phaseOneBase + Number(target?.phase3DamageValue || 0)
     : Number(target?.phase1DamageValue ?? target?.damageValue);
   const fallback = Number(target?.damageValue) || 0;
-  const damageValue = Number.isFinite(value) && value > 0 ? value : fallback;
+  const damageValue = Number.isFinite(value) && value >= 0 ? value : fallback;
   const damage = useCombined
     ? formatGameNumber(damageValue)
     : String(target?.phase1Damage || target?.damage || formatGameNumber(damageValue));
@@ -174,8 +180,8 @@ function buildPlan(routeId, routeConfig) {
   const plan = [];
   for (const domain of allDomains(routeId)) {
     const makeTarget = (boss, saved, settingsGroup) => {
-      const phase1Damage = String(saved?.damage || boss.defaultDamage || '3b');
-      const phase1DamageValue = parseGameNumber(phase1Damage) || parseGameNumber(boss.defaultDamage) || 3e9;
+      const phase1Damage = normalizeBossDamage(boss, saved?.damage);
+      const phase1DamageValue = parseGameNumber(phase1Damage);
       const phased = boss.phase3 === true;
       const continuousPhases = boss.phase2 === true;
       const phase2Damage = continuousPhases
@@ -350,6 +356,9 @@ function reachedTarget(userDamage, damageValue) {
 
 function needsWork(match) {
   if (!match) return false;
+  if (match.damageValue === 0 && (match.phased || match.continuousPhases)) {
+    return match.joined !== true;
+  }
   if (!Number.isFinite(match.damageValue) || match.damageValue <= 0) return false;
   if (match.joined === false) return true;
   return !reachedTarget(match.userDamage, match.damageValue);
@@ -501,13 +510,14 @@ function timestamp(value, fallback = 0) {
 function normalizeTarget(value) {
   if (!value || typeof value !== 'object') return null;
   const monsterId = String(value.monsterId || '').trim();
-  const damageValue = Number(value.damageValue);
-  if (!monsterId || !Number.isFinite(damageValue) || damageValue <= 0) return null;
   const phased = value.phased === true;
   const continuousPhases = value.continuousPhases === true;
+  const damageValue = Number(value.damageValue ?? NaN);
+  if (!monsterId || !Number.isFinite(damageValue) || damageValue < 0) return null;
+  if (damageValue === 0 && !phased && !continuousPhases) return null;
   const wavePhase = continuousPhases && value.wavePhase === 2 ? 2 : 1;
-  const phase1DamageValue = Number(value.phase1DamageValue);
-  const normalizedPhase1 = Number.isFinite(phase1DamageValue) && phase1DamageValue > 0
+  const phase1DamageValue = Number(value.phase1DamageValue ?? NaN);
+  const normalizedPhase1 = Number.isFinite(phase1DamageValue) && phase1DamageValue >= 0
     ? phase1DamageValue
     : damageValue;
   const phase3DamageValue = Number(value.phase3DamageValue);
@@ -541,7 +551,7 @@ function normalizeTarget(value) {
     wavePhase,
     damage: formatGameNumber(effectiveCombinedValue),
     damageValue: effectiveCombinedValue,
-    phase1Damage: String(value.phase1Damage || value.damage || formatGameNumber(normalizedPhase1)),
+    phase1Damage: String(value.phase1Damage ?? formatGameNumber(normalizedPhase1)),
     phase1DamageValue: normalizedPhase1,
     phase2Damage: String(value.phase2Damage ?? '0'),
     phase2DamageValue: normalizedPhase2,

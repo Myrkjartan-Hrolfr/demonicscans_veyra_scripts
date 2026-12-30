@@ -72,7 +72,9 @@ Choose how to handle an unavailable skill under **When a skill is unavailable**.
 The available bosses are General Skarn, General Vessir, General Hrazz and Drakzareth. Each boss has:
 
 - **Attack [boss]** — includes or excludes that boss.
-- **Damage target** — total personal damage to deal, accepting values such as `500m` or `3b`.
+- **Damage targets** apply separately to each boss form. Enter `0` to join and open the battle without attacking. This also applies to the default Phase 2 target of `0`.
+
+Damage fields accept the suffixes `k`, `m`, `b`, `t` and `q`. For example, `1.5b` and `1,5b` both mean 1,500,000,000.
 
 Under **Attacks**, select up to three attacks. If several selected attacks are available, they are used from the most expensive to the cheapest. Class skills can still be selected in the Monster Auto Battle panel. All four bosses are enabled by default with a `3b` target; Slash is the initially selected attack.
 
@@ -83,8 +85,10 @@ The scheduler covers the outer Olympus area and the Hermes, Artemis, Poseidon, A
 The eight main gods use three phases:
 
 - **Phase 1 damage target** is the damage to deal before entering the duel.
-- In Phase 2 the script clicks **Enter Phase**, completes the PvP-style duel using Power Slash while affordable and Slash as the fallback, then returns to the boss.
+- If the Phase 3 target is positive, the script clicks **Enter Phase** in Phase 2, completes the duel with Power Slash or Slash and returns to the boss.
 - **Phase 3 additional damage target** is added after Phase 2. For example, `3b` in Phase 1 and `4b` in Phase 3 means approximately `7b` total personal damage.
+
+Set a damage phase to `0` to join without attacking in that phase. A Phase 3 target of `0` also skips the duel. In the standalone Monster Auto Battle panel, `0` still means unlimited damage.
 
 Up to three standard attacks can be selected for the boss phases. They are used from the most expensive to the cheapest. Olympus bosses are disabled by default and Slash is the initially selected attack, so enable only the targets you want.
 

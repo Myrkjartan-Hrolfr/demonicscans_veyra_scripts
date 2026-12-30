@@ -9,7 +9,7 @@ const { createBossWorker, bossWorkerFeature } = require('../src/features/automat
 const AUTOMATION_FEATURES = require('../src/features/automation');
 const { createJsonStore } = require('../src/core/storage');
 const { COMMAND_KEY, workerStatusKey } = require('../src/core/protocol');
-const { CONFIG_KEY, createDefaultConfig } = require('../src/scheduler/config');
+const { CONFIG_KEY, createDefaultConfig, normalizeConfig } = require('../src/scheduler/config');
 
 // ------------------------------------------------------------------ stubs
 
@@ -514,6 +514,23 @@ test('Wave 3 bosses use independent damage targets for their two monster forms',
   assert.deepEqual(logic.battleDamageTarget({ ...skarn, wavePhase: 2 }), { phase: 2, damage: '2b', damageValue: 2e9 });
 });
 
+test('only multi-phase bosses accept zero in the first field, including after a settings reload', () => {
+  const config = createDefaultConfig();
+  enableOlympus(config, ['zeus', 'aeolus'], '0', '1,5B');
+  config.routes.wave3.settings.bosses.skarn.damage = 0;
+  config.routes.wave3.settings.bosses.skarn.phase2Damage = '500M';
+  const routes = normalizeConfig(JSON.parse(JSON.stringify(config))).routes;
+  assert.equal(routes.olympus.settings.bosses.aeolus.damage, '1b');
+  assert.equal(routes.olympus.settings.bosses.zeus.damage, '0');
+  assert.equal(routes.wave3.settings.bosses.skarn.damage, '0');
+  assert.equal(routes.wave3.settings.bosses.skarn.phase2Damage, '500m');
+  const zeus = logic.buildPlan('olympus', routes.olympus)[0].bosses.find((boss) => boss.id === 'zeus');
+  assert.equal(logic.battleDamageTarget(zeus).damageValue, 0);
+  assert.equal(logic.battleDamageTarget(zeus, true).damageValue, 1.5e9);
+  assert.equal(logic.needsWork({ ...zeus, damageValue: 0, joined: true }), false);
+  assert.equal(logic.needsWork({ ...zeus, damageValue: 0, joined: false }), true);
+});
+
 test('Olympus duel logic prefers affordable Power Slash and falls back to Slash', () => {
   const state = {
     ok: true,
@@ -845,6 +862,69 @@ test('an unjoined boss is joined on the hub and its battle opened with veyra_vis
   assert.equal(run.phase, 'opening');
   assert.equal(run.target.monsterId, '557602201');
   assert.equal(logic.fightCount(run, '557602201'), 1);
+});
+
+test('zero targets join, open the battle and return without healing, attacking or repeating', async () => {
+  for (const [name, first, second] of [
+    ['General Skarn the Radiant Bastion', '0', '500m'],
+    ['Skarn, The Molten General', '1b', '0'],
+    ['Skarn, The Molten General', '0', '0'],
+  ]) {
+    const env = createEnv({ routeId: 'wave3', configure(config) {
+      Object.assign(config.routes.wave3.settings.bosses.skarn, { damage: first, phase2Damage: second });
+    } });
+    env.controller = stubController();
+    const hubUrl = HUB + '?gate=3&wave=8&veyra_visit=v1';
+    const hub = hubDoc({ cards: [monsterCard({ id: 123, name, joined: '0' })] });
+    const start = env.page(hubUrl, hub);
+    env.clock.time += 1500;
+    start.worker.tick();
+    await flush();
+    assert.equal(env.run().target.damageValue, 0);
+    assert.deepEqual(start.win.replaced, ['https://demonicscans.org/battle.php?id=123&veyra_visit=v1']);
+    const battle = env.page(start.win.replaced[0], fakeDoc({
+      selectors: { [dom.SELECTORS.playerHp]: el({ text: '0 / 100' }) },
+    }));
+    battle.worker.tick();
+    await flush();
+    assert.deepEqual(env.run().processed, ['123']);
+    assert.deepEqual(battle.win.replaced, [hubUrl]);
+    const back = env.page(hubUrl, hub);
+    env.clock.time += 1500;
+    back.worker.tick();
+    await flush();
+    assert.deepEqual(back.win.replaced, []);
+    assert.deepEqual(env.posts.map((entry) => entry.url), ['user_join_battle.php']);
+    assert.deepEqual(env.controller.calls, []);
+  }
+});
+
+test('Olympus respects zero on either damage phase even with a positive combined target', async () => {
+  const duel = el({ attrs: { href: 'pvp_style_battle.php?source=monster_phase&active_id=123' } });
+  for (const [first, third, selectors] of [
+    ['0', '4b', {}],
+    ['3b', '0', { [dom.SELECTORS.activeDamagePhase]: el() }],
+    ['3b', '0', { [dom.SELECTORS.phaseDuel]: duel }],
+    ['0', '0', {}],
+  ]) {
+    const env = createEnv({ configure: (config) => enableOlympus(config, ['zeus'], first, third) });
+    env.controller = stubController();
+    const hubUrl = HUB + '?gate=5&wave=17&veyra_visit=v1';
+    const hub = env.page(hubUrl, hubDoc({
+      cards: [monsterCard({ id: 123, name: 'Zeus, Sovereign of the Storm Throne', joined: '0' })],
+    }));
+    env.clock.time += 1500;
+    hub.worker.tick();
+    await flush();
+    assert.equal(env.run().target.phase1Damage, first);
+    const battle = env.page(hub.win.replaced[0], fakeDoc({ selectors }));
+    battle.worker.tick();
+    await flush();
+    assert.deepEqual(battle.win.replaced, [hubUrl]);
+    assert.deepEqual(env.run().processed, ['123']);
+    assert.deepEqual(env.controller.calls, []);
+    assert.deepEqual(env.posts.map((entry) => entry.url), ['user_join_battle.php']);
+  }
 });
 
 test('an unjoined normal monster opens its battle directly without the boss hub join handshake', () => {
