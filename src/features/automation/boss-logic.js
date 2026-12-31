@@ -122,54 +122,35 @@ function battlePath(monsterId) {
 }
 
 function battleDamageTarget(target, ascended = false) {
-  if (target?.continuousPhases === true) {
-    const phase = target.wavePhase === 2 ? 2 : 1;
-    const damageValue = phase === 2
-      ? Number(target?.phase2DamageValue || 0)
-      : Number(target?.phase1DamageValue);
+  const phase = target?.continuousPhases && target.wavePhase === 2 ? 2
+    : target?.phased && ascended ? 3 : 1;
+  const first = Number(target?.phase1DamageValue ?? target?.damageValue);
+  if (phase === 1) {
     return {
       phase,
-      damage: phase === 2 ? String(target.phase2Damage) : String(target.phase1Damage),
-      damageValue,
+      damage: String(target?.phase1Damage ?? target?.damage ?? formatGameNumber(first)),
+      damageValue: first,
     };
   }
-  const useCombined = target?.phased === true && ascended === true;
-  // Phase 3 normally adds to the Phase 1 total. A zero increment must
-  // never cause an attack to make up missing Phase 1 damage.
-  if (useCombined && target.phase3DamageValue === 0) {
-    return { phase: 3, damage: '0', damageValue: 0 };
-  }
-  const phaseOneActual = Number(target?.phase1ActualDamageValue);
-  const phaseOneBase = Number.isFinite(phaseOneActual) && phaseOneActual > 0
-    ? phaseOneActual
-    : Number(target?.phase1DamageValue);
-  const value = useCombined
-    ? phaseOneBase + Number(target?.phase3DamageValue || 0)
-    : Number(target?.phase1DamageValue ?? target?.damageValue);
-  const fallback = Number(target?.damageValue) || 0;
-  const damageValue = Number.isFinite(value) && value >= 0 ? value : fallback;
-  const damage = useCombined
-    ? formatGameNumber(damageValue)
-    : String(target?.phase1Damage || target?.damage || formatGameNumber(damageValue));
-  return { phase: useCombined ? 3 : 1, damage, damageValue };
+  // The game counts personal damage across phases, including the full last hit.
+  // Zero is a join-only instruction even when Phase 1 dealt damage.
+  const base = target.phase1ActualDamageValue ?? first;
+  const extra = phase === 2 ? target.phase2DamageValue : target.phase3DamageValue;
+  const damageValue = extra > 0 ? Number(base) + Number(extra) : 0;
+  return { phase, damage: formatGameNumber(damageValue), damageValue };
+}
+
+function withHubDamageTarget(target) {
+  // Olympus cards cover both damage phases. Wave 3 cards identify the current form.
+  const ascended = target.phased && target.phase3DamageValue > 0;
+  const { damage, damageValue } = battleDamageTarget(target, ascended);
+  return { ...target, damage, damageValue };
 }
 
 function withActualPhaseOneDamage(target, actualDamage) {
-  const actual = Number(actualDamage);
-  if (
-    !target ||
-    target.phased !== true ||
-    !Number.isFinite(actual) ||
-    actual <= 0
-  ) return target;
-  const additional = Math.max(0, Number(target.phase3DamageValue) || 0);
-  const damageValue = actual + additional;
-  return {
-    ...target,
-    phase1ActualDamageValue: actual,
-    damageValue,
-    damage: formatGameNumber(damageValue),
-  };
+  if (!target?.phased && !target?.continuousPhases) return target;
+  if (!Number.isFinite(actualDamage) || actualDamage < 0) return target;
+  return withHubDamageTarget({ ...target, phase1ActualDamageValue: actualDamage });
 }
 
 // Enabled bosses per domain, in visit order. Domains without an enabled boss
@@ -319,13 +300,8 @@ function matchHubBosses({ bosses = [], summons = [], cards = [] }) {
         .includes(normalizedCardName)
         ? 2
         : 1;
-      const phaseDamage = wavePhase === 2 ? boss.phase2Damage : boss.phase1Damage;
-      const phaseDamageValue = wavePhase === 2 ? boss.phase2DamageValue : boss.phase1DamageValue;
       push({
-        ...base,
-        wavePhase,
-        damage: boss.continuousPhases === true ? phaseDamage : base.damage,
-        damageValue: boss.continuousPhases === true ? phaseDamageValue : base.damageValue,
+        ...withHubDamageTarget({ ...base, wavePhase }),
         monsterId: String(card.monsterId),
         joined: card.joined,
         userDamage: card.userDamage,
@@ -361,6 +337,9 @@ function needsWork(match) {
   }
   if (!Number.isFinite(match.damageValue) || match.damageValue <= 0) return false;
   if (match.joined === false) return true;
+  // The configured sum cannot prove completion if the last Phase 1 hit is unknown.
+  if (match.phase1ActualDamageValue == null &&
+      (match.wavePhase === 2 || (match.phased && match.phase3DamageValue > 0))) return true;
   return !reachedTarget(match.userDamage, match.damageValue);
 }
 
@@ -528,19 +507,11 @@ function normalizeTarget(value) {
   const normalizedPhase2 = continuousPhases && Number.isFinite(phase2DamageValue) && phase2DamageValue >= 0
     ? phase2DamageValue
     : 0;
-  const combinedValue = phased
-    ? normalizedPhase1 + normalizedPhase3
-    : continuousPhases
-      ? (wavePhase === 2 ? normalizedPhase2 : normalizedPhase1)
-      : damageValue;
-  const actualPhase1 = Number(value.phase1ActualDamageValue);
-  const normalizedActualPhase1 = phased && Number.isFinite(actualPhase1) && actualPhase1 > 0
+  const actualPhase1 = Number(value.phase1ActualDamageValue ?? NaN);
+  const normalizedActualPhase1 = (phased || continuousPhases) && Number.isFinite(actualPhase1) && actualPhase1 >= 0
     ? actualPhase1
     : null;
-  const effectiveCombinedValue = normalizedActualPhase1 !== null
-    ? normalizedActualPhase1 + normalizedPhase3
-    : combinedValue;
-  return {
+  return withHubDamageTarget({
     monsterId,
     bossId: String(value.bossId || ''),
     settingsGroup: value.settingsGroup === 'monsters' ? 'monsters' : 'bosses',
@@ -549,8 +520,6 @@ function normalizeTarget(value) {
     phased,
     continuousPhases,
     wavePhase,
-    damage: formatGameNumber(effectiveCombinedValue),
-    damageValue: effectiveCombinedValue,
     phase1Damage: String(value.phase1Damage ?? formatGameNumber(normalizedPhase1)),
     phase1DamageValue: normalizedPhase1,
     phase2Damage: String(value.phase2Damage ?? '0'),
@@ -558,7 +527,7 @@ function normalizeTarget(value) {
     phase3Damage: String(value.phase3Damage ?? '0'),
     phase3DamageValue: normalizedPhase3,
     phase1ActualDamageValue: normalizedActualPhase1,
-  };
+  });
 }
 
 function normalizeRunState(value, now = Date.now()) {

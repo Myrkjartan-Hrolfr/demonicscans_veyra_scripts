@@ -493,6 +493,9 @@ test('phased Olympus gods keep Phase 1 and Phase 3 separate but use their sum on
   assert.deepEqual(logic.battleDamageTarget(zeus, true), { phase: 3, damage: '7b', damageValue: 7e9 });
   const actual = logic.withActualPhaseOneDamage(zeus, 3_509_177_599);
   assert.equal(actual.damageValue, 7_509_177_599);
+  const skipped = logic.withActualPhaseOneDamage(zeus, 0);
+  assert.equal(logic.battleDamageTarget(skipped, true).damageValue, 4e9);
+  assert.equal(skipped.damageValue, 4e9);
   assert.deepEqual(logic.battleDamageTarget(actual, true), {
     phase: 3,
     damage: '7.51b',
@@ -511,7 +514,11 @@ test('Wave 3 bosses use independent damage targets for their two monster forms',
   assert.equal(skarn.phase1DamageValue, 3e9);
   assert.equal(skarn.phase2DamageValue, 2e9);
   assert.deepEqual(logic.battleDamageTarget({ ...skarn, wavePhase: 1 }), { phase: 1, damage: '3b', damageValue: 3e9 });
-  assert.deepEqual(logic.battleDamageTarget({ ...skarn, wavePhase: 2 }), { phase: 2, damage: '2b', damageValue: 2e9 });
+  const second = { ...skarn, wavePhase: 2 };
+  assert.deepEqual(logic.battleDamageTarget(second), { phase: 2, damage: '5b', damageValue: 5e9 });
+  assert.equal(logic.battleDamageTarget(logic.withActualPhaseOneDamage(second, 0)).damageValue, 2e9);
+  assert.equal(logic.battleDamageTarget(logic.withActualPhaseOneDamage(second, 1.5e9)).damageValue, 3.5e9);
+  assert.equal(logic.battleDamageTarget(logic.withActualPhaseOneDamage({ ...second, phase2DamageValue: 0 }, 3.2e9)).damageValue, 0);
 });
 
 test('only multi-phase bosses accept zero in the first field, including after a settings reload', () => {
@@ -740,12 +747,16 @@ test('DOM readers recognize the Olympus phase-duel link and Ascended PvE form', 
     },
   });
   assert.equal(dom.readPlayerDamage(ascended), 3_759_177_599);
-  assert.equal(dom.readPhaseThreeDamage(ascended), 250_000_000);
-  assert.equal(dom.readActualPhaseOneDamage(ascended), 3_509_177_599);
+  assert.equal(dom.readPhaseDamage(ascended, 3), 250_000_000);
+  assert.equal(dom.readActualPhaseOneDamage(ascended, 3), 3_509_177_599);
+  assert.equal(dom.readActualPhaseOneDamage(fakeDoc({ selectors: {
+    [dom.SELECTORS.playerDamage]: el({ text: '4,000,000,000' }),
+    [dom.SELECTORS.phaseDamageChip]: [el({ text: 'Phase 2 DMG: 800,000,000' })],
+  } }), 2), 3_200_000_000);
   assert.equal(
     dom.readActualPhaseOneDamage(
       fakeDoc({ selectors: { [dom.SELECTORS.playerDamage]: el({ text: '3,759,177,599' }) } }),
-      { requirePhaseThree: true },
+      3,
     ),
     null,
   );
@@ -1114,6 +1125,66 @@ test('Wave 3 returns to the hub as soon as the current monster form reaches its 
   ]);
   assert.deepEqual(env.run().processed, ['557845671']);
   assert.equal(env.run().target, null);
+});
+
+function skarnVisits() {
+  const env = createEnv({ routeId: 'wave3', configure(config) {
+    Object.assign(config.routes.wave3.settings.bosses.skarn, { damage: '3b', phase2Damage: '3b' });
+  } });
+  function visit(visitId, userdmg, phase = 2) {
+    const name = phase === 1 ? 'General Skarn the Radiant Bastion' : 'Skarn, The Molten General';
+    env.store.write(COMMAND_KEY, { ...env.store.read(COMMAND_KEY), visitId });
+    const page = env.page(HUB + '?gate=3&wave=8&veyra_visit=' + visitId, hubDoc({
+      cards: [monsterCard({ id: 557845671, name, userdmg })],
+    }));
+    env.clock.time += 1500;
+    page.worker.tick();
+    return page;
+  }
+  async function fight(hub, total, chips = []) {
+    env.controller = stubController({ yourDamage: total });
+    const page = env.page(hub.win.replaced[0], fakeDoc({ selectors: {
+      [dom.SELECTORS.playerDamage]: el({ text: String(total) }),
+      [dom.SELECTORS.phaseDamageChip]: chips,
+    } }));
+    page.worker.tick();
+    await flush();
+    return env.controller.calls[0];
+  }
+  return { env, visit, fight };
+}
+
+test('Wave 3 keeps the exact final Phase 1 hit across visits and stops at that total plus Phase 2', async () => {
+  const { env, visit, fight } = skarnVisits();
+  assert.deepEqual(await fight(visit('v1', 0, 1), 0), ['target', 3e9]);
+  env.controller.emit({ running: false, finished: true, reason: 'target', yourDamage: 3_149_549_762 });
+  for (const [visitId, total] of [['v2', 6_100_000_000], ['v3', 6_149_549_761]]) {
+    const hub = visit(visitId, total);
+    assert.equal(env.run().target.damageValue, 6_149_549_762);
+    assert.deepEqual(await fight(hub, total), ['target', 6_149_549_762]);
+  }
+  const done = visit('v4', 6_149_549_762);
+  assert.equal(done.win.replaced.some((url) => url.includes('battle.php')), false);
+  assert.equal(env.run().target, null);
+});
+
+test('a first visit in Wave 3 Phase 2 uses the phase breakdown and preserves the baseline on reload', async () => {
+  const { env, visit, fight } = skarnVisits();
+  const hub = visit('v1', 4e9);
+  const chips = [el({ text: 'Phase 1 DMG: 3,200,000,000' }), el({ text: 'Phase 2 DMG: 800,000,000' })];
+  assert.deepEqual(await fight(hub, 4e9, chips), ['target', 6.2e9]);
+  assert.equal(env.run().target.phase1ActualDamageValue, 3.2e9);
+  assert.deepEqual(await fight(hub, 5.5e9), ['target', 6.2e9]);
+});
+
+test('Wave 3 uses a Phase 1 hub reading or freezes the first Phase 2 total when no breakdown exists', async () => {
+  for (const seenFirst of [true, false]) {
+    const { visit, fight } = skarnVisits();
+    if (seenFirst) visit('v1', 3.2e9, 1);
+    for (const [visitId, total] of [['v2', 4e9], ['v3', 5e9]]) {
+      assert.deepEqual(await fight(visit(visitId, total), total), ['target', seenFirst ? 6.2e9 : 7e9]);
+    }
+  }
 });
 
 test('an already-reached battle target is completed once without restoring the stale run', async () => {

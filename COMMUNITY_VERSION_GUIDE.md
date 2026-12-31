@@ -72,7 +72,7 @@ Choose how to handle an unavailable skill under **When a skill is unavailable**.
 The available bosses are General Skarn, General Vessir, General Hrazz and Drakzareth. Each boss has:
 
 - **Attack [boss]** — includes or excludes that boss.
-- **Damage targets** apply separately to each boss form. Enter `0` to join and open the battle without attacking. This also applies to the default Phase 2 target of `0`.
+- **Damage targets** apply separately to each boss form. Phase 2 adds its target to your actual Phase 1 damage. If your last Phase 1 hit brings you to `3.2b` and you request another `3b`, attacks continue until you reach at least `6.2b` in total. Enter `0` to join and open the battle without attacking. This also applies to the default Phase 2 target of `0`.
 
 Damage fields accept the suffixes `k`, `m`, `b`, `t` and `q`. For example, `1.5b` and `1,5b` both mean 1,500,000,000.
 
@@ -86,7 +86,9 @@ The eight main gods use three phases:
 
 - **Phase 1 damage target** is the damage to deal before entering the duel.
 - If the Phase 3 target is positive, the script clicks **Enter Phase** in Phase 2, completes the duel with Power Slash or Slash and returns to the boss.
-- **Phase 3 additional damage target** is added after Phase 2. For example, `3b` in Phase 1 and `4b` in Phase 3 means approximately `7b` total personal damage.
+- **Phase 3 additional damage** is added to your actual Phase 1 damage after the duel. For example, if you dealt `3.2b` in Phase 1 and set Phase 3 to `4b`, you need at least `7.2b` total personal damage.
+
+For both Wave 3 and Olympus, the script remembers Phase 1 damage for each boss instance. If you first run the script in a later phase and the game shows no phase breakdown, it counts from the first total it sees. Earlier hits in that later phase may then count as extra damage.
 
 Set a damage phase to `0` to join without attacking in that phase. A Phase 3 target of `0` also skips the duel. In the standalone Monster Auto Battle panel, `0` still means unlimited damage.
 

@@ -177,7 +177,7 @@ function renderBossSettings(ctx, sections) {
         const defaultDamage = boss.phase2 === true ? boss.defaultPhase2Damage : boss.defaultPhase3Damage;
         ctx.addTextInput({
           id: `boss-${boss.id}-phase${phaseNumber}-damage`,
-          label: `Phase ${phaseNumber} damage target (e.g. 500m, 4b)`,
+          label: `Phase ${phaseNumber} additional damage (e.g. 500m, 4b)`,
           value: bossSettings[damageKey],
           placeholder: defaultDamage || '0',
           inputMode: 'text',
@@ -198,8 +198,8 @@ function renderBossSettings(ctx, sections) {
           const phase1 = parseGameNumber(settings?.damage) || 0;
           const additional = parseGameNumber(settings?.[damageKey]) || 0;
           combinedHint.textContent =
-            `Phase 1 target: ${formatGameNumber(phase1)}. Phase ${phaseNumber} target: ` +
-            `${formatGameNumber(additional)}. Combined target: ${formatGameNumber(phase1 + additional)}. ` +
+            `Aim for ${formatGameNumber(phase1)} in Phase 1. In Phase ${phaseNumber}, deal ` +
+            `${formatGameNumber(additional)} on top of your actual Phase 1 damage. ` +
             'Set a phase to 0 to join and open the battle without attacking.';
         };
         updateCombinedHint(bossSettings);

@@ -144,21 +144,22 @@ function createBossWorker({
     const source = store.read(PHASE1_DAMAGE_KEY);
     const records = {};
     for (const [monsterId, entry] of Object.entries(source || {})) {
-      const damage = Number(entry?.damage);
+      const damage = Number(entry?.damage ?? NaN);
       const at = Number(entry?.at);
-      if (!/^\d+$/.test(monsterId) || !Number.isFinite(damage) || damage <= 0) continue;
+      if (!/^\d+$/.test(monsterId) || !Number.isFinite(damage) || damage < 0) continue;
       if (!Number.isFinite(at) || at <= 0 || t - at > PHASE1_DAMAGE_TTL_MS) continue;
       records[monsterId] = { damage, at };
     }
     return records;
   }
 
-  function rememberPhaseOneDamage(monsterId, damage, t = now()) {
+  function rememberPhaseOneDamage(monsterId, damage, t, exact = false) {
     const id = String(monsterId || '');
-    const value = Number(damage);
-    if (!/^\d+$/.test(id) || !Number.isFinite(value) || value <= 0) return;
+    if (!/^\d+$/.test(id) || !Number.isFinite(damage) || damage < 0) return;
     const records = phaseOneDamageRecords(t);
-    records[id] = { damage: value, at: t };
+    const previous = records[id]?.damage;
+    if (previous === damage || (!exact && previous > damage)) return;
+    records[id] = { damage, at: t };
     const trimmed = Object.fromEntries(
       Object.entries(records)
         .sort((left, right) => right[1].at - left[1].at)
@@ -167,20 +168,27 @@ function createBossWorker({
     store.write(PHASE1_DAMAGE_KEY, trimmed);
   }
 
-  function withKnownPhaseOneDamage(match, records) {
-    return logic.withActualPhaseOneDamage(match, records?.[match?.monsterId]?.damage);
+  function withKnownPhaseOneDamage(match, records, t) {
+    let actual = records[match.monsterId]?.damage;
+    if (match.continuousPhases && match.wavePhase === 1 && match.joined && Number.isFinite(match.userDamage)) {
+      // Include manual hits and bosses already above the target on the hub.
+      actual = Math.max(actual ?? 0, match.userDamage);
+      if (actual !== records[match.monsterId]?.damage) rememberPhaseOneDamage(match.monsterId, actual, t);
+    } else if (match.continuousPhases && match.wavePhase === 2 && actual == null) {
+      // First visit in Phase 2. Prefer the battle's breakdown when available.
+      actual = match.userDamage;
+    }
+    return logic.withActualPhaseOneDamage(match, actual);
   }
 
-  function captureActualPhaseOneDamage(run, t = now(), requirePhaseThree = false) {
-    const actual = dom.readActualPhaseOneDamage(doc, { requirePhaseThree });
-    if (
-      !Number.isFinite(actual) ||
-      actual <= 0 ||
-      (run.target?.phased !== true && run.target?.continuousPhases !== true)
-    ) return run;
-    const remembered = phaseOneDamageRecords(t)?.[run.target.monsterId]?.damage;
-    if (remembered !== actual) rememberPhaseOneDamage(run.target.monsterId, actual, t);
-    if (Number(run.target.phase1ActualDamageValue) === actual) return run;
+  function captureActualPhaseOneDamage(run, t, phase) {
+    // At the duel gate all damage is still Phase 1. In later phases only
+    // use the total as a one-time baseline if no better evidence exists.
+    const actual = phase === 1 ? dom.readPlayerDamage(doc)
+      : dom.readActualPhaseOneDamage(doc, phase) ?? run.target.phase1ActualDamageValue ?? dom.readPlayerDamage(doc);
+    if (!Number.isFinite(actual)) return run;
+    rememberPhaseOneDamage(run.target.monsterId, actual, t, true);
+    if (run.target.phase1ActualDamageValue === actual) return run;
     return saveRun({ ...run, target: logic.withActualPhaseOneDamage(run.target, actual) });
   }
 
@@ -405,7 +413,7 @@ function createBossWorker({
       bosses: domain.bosses,
       summons: dom.readSummons(doc),
       cards: dom.readMonsterCards(doc),
-    }).map((match) => withKnownPhaseOneDamage(match, phaseOneRecords));
+    }).map((match) => withKnownPhaseOneDamage(match, phaseOneRecords, t));
     const next = logic.chooseNextBoss(matches, run);
     if (!next) {
       advanceDomain(run, plan, t);
@@ -631,12 +639,7 @@ function createBossWorker({
     const phaseDuel = dom.findPhaseDuelControl(doc, win.location.origin);
     const ascended = dom.isAscendedBattle(doc);
     if (run.target.phased && phaseDuel) {
-      run = captureActualPhaseOneDamage(run, t);
-    } else if (run.target.phased && ascended) {
-      // On an already-running Phase 3 page, total damage alone is ambiguous.
-      // Subtract the live "Phase DMG" value so the stored Phase 1 base never
-      // grows with every Phase 3 attack.
-      run = captureActualPhaseOneDamage(run, t, true);
+      run = captureActualPhaseOneDamage(run, t, 1);
     }
     if (phaseDuel && run.target.phased && run.target.phase3DamageValue > 0) {
       if (phaseDuel.activeId !== run.target.monsterId) {
@@ -702,6 +705,9 @@ function createBossWorker({
 
         // Monster Auto Battle interprets zero as unlimited damage.
         if (damageTarget.damageValue === 0) {
+          if (damageTarget.phase === 1) {
+            rememberPhaseOneDamage(monsterId, dom.readPlayerDamage(doc) ?? 0, now());
+          }
           finishJoinOnly(run, now());
           return;
         }
@@ -732,8 +738,12 @@ function createBossWorker({
           log(`Waiting ${BATTLE_ATTACK_SETTLE_MS / 1_000} seconds for all battle attacks to become available.`);
           await wait(BATTLE_ATTACK_SETTLE_MS);
         }
-        const settled = validateBattleRun(visitId, monsterId, now());
+        let settled = validateBattleRun(visitId, monsterId, now());
         if (!settled) return;
+        if (damageTarget.phase > 1) {
+          settled = captureActualPhaseOneDamage(settled, now(), damageTarget.phase);
+          damageTarget = logic.battleDamageTarget(settled.target, damageTarget.phase === 3);
+        }
         configureAndStart(controller, settled, damageTarget, now());
       } catch (error) {
         log(`Starting the boss fight failed: ${error?.message || error}`, 'warn');
@@ -930,6 +940,12 @@ function createBossWorker({
     const t = now();
     const run = loadRun(t);
     if (!run || run.finished || run.ownerId !== rt.ownerId || run.target?.monsterId !== fight.monsterId) return;
+
+    if (fight.damageTarget.phase === 1 && (run.target.continuousPhases || run.target.phased) &&
+        state.yourDamage !== fight.lastPhaseOneDamage) {
+      rememberPhaseOneDamage(fight.monsterId, state.yourDamage, t);
+      fight.lastPhaseOneDamage = state.yourDamage;
+    }
 
     if (!state.finished) {
       const damage = Number.isFinite(Number(state.yourDamage)) ? formatGameNumber(state.yourDamage) : '?';

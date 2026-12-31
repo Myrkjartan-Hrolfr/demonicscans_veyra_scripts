@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Veyra - Automation Community Version
 // @namespace    local.veyra.automation.comunity-version
-// @version      0.14.4
+// @version      0.14.5
 // @description  Community version of Veyra Automation without Shadowbridge automation (desktop and mobile).
 // @match        https://demonicscans.org/*
 // @match        https://www.demonicscans.org/*
@@ -2314,22 +2314,31 @@
       return /\bmonster (?:is )?(?:dead|defeated)\b|\bbattle (?:has )?ended\b/.test(cardText);
     }
 
-    function readPhaseThreeDamage(doc) {
-      const values = [];
+    function readPhaseDamage(doc, phase) {
+      const labeled = new Set();
+      const unlabeled = new Set();
       for (const chip of doc?.querySelectorAll?.(SELECTORS.phaseDamageChip) || []) {
-        const match = String(chip?.textContent || '').match(/Phase\s*DMG\s*:\s*([\d.,]+\s*[kmbtq]?)/i);
-        const value = parseGameNumber(match?.[1]);
-        if (value !== null && value >= 0) values.push(value);
+        const match = String(chip?.textContent || '').match(/Phase\s*(\d+)?\s*DMG\s*:\s*([\d.,]+\s*[kmbtq]?)/i);
+        if (!match) continue;
+        const value = parseGameNumber(match[2]);
+        if (value === null) continue;
+        const heading = chip.closest?.('.phase-loot-section')?.querySelector?.('.phase-loot-head')?.textContent;
+        const number = match[1] || heading?.match(/Phase\s*(\d+)/i)?.[1];
+        if (Number(number) === phase) labeled.add(value);
+        else if (!number && phase !== 1) unlabeled.add(value);
       }
-      return values.length ? Math.max(...values) : null;
+      // Several different unlabelled chips cannot reliably identify a phase.
+      const values = labeled.size ? labeled : unlabeled;
+      return values.size === 1 ? [...values][0] : null;
     }
 
-    function readActualPhaseOneDamage(doc, { requirePhaseThree = false } = {}) {
+    function readActualPhaseOneDamage(doc, phase) {
       const total = readPlayerDamage(doc);
-      if (total === null || total <= 0) return null;
-      const phaseThree = readPhaseThreeDamage(doc);
-      if (requirePhaseThree && phaseThree === null) return null;
-      return Math.max(0, total - (phaseThree || 0));
+      const first = readPhaseDamage(doc, 1);
+      if (first !== null && (total === null || first <= total)) return first;
+      if (total === null) return null;
+      const current = readPhaseDamage(doc, phase);
+      return current !== null && current <= total ? total - current : null;
     }
 
     function findPhaseDuelControl(doc, base = 'https://demonicscans.org') {
@@ -2397,7 +2406,7 @@
       readCookieText,
       readActualPhaseOneDamage,
       readMonsterCards,
-      readPhaseThreeDamage,
+      readPhaseDamage,
       readPlayerDamage,
       readPlayerHealth,
       isDeadBattle,
@@ -2530,54 +2539,35 @@
     }
 
     function battleDamageTarget(target, ascended = false) {
-      if (target?.continuousPhases === true) {
-        const phase = target.wavePhase === 2 ? 2 : 1;
-        const damageValue = phase === 2
-          ? Number(target?.phase2DamageValue || 0)
-          : Number(target?.phase1DamageValue);
+      const phase = target?.continuousPhases && target.wavePhase === 2 ? 2
+        : target?.phased && ascended ? 3 : 1;
+      const first = Number(target?.phase1DamageValue ?? target?.damageValue);
+      if (phase === 1) {
         return {
           phase,
-          damage: phase === 2 ? String(target.phase2Damage) : String(target.phase1Damage),
-          damageValue,
+          damage: String(target?.phase1Damage ?? target?.damage ?? formatGameNumber(first)),
+          damageValue: first,
         };
       }
-      const useCombined = target?.phased === true && ascended === true;
-      // Phase 3 normally adds to the Phase 1 total. A zero increment must
-      // never cause an attack to make up missing Phase 1 damage.
-      if (useCombined && target.phase3DamageValue === 0) {
-        return { phase: 3, damage: '0', damageValue: 0 };
-      }
-      const phaseOneActual = Number(target?.phase1ActualDamageValue);
-      const phaseOneBase = Number.isFinite(phaseOneActual) && phaseOneActual > 0
-        ? phaseOneActual
-        : Number(target?.phase1DamageValue);
-      const value = useCombined
-        ? phaseOneBase + Number(target?.phase3DamageValue || 0)
-        : Number(target?.phase1DamageValue ?? target?.damageValue);
-      const fallback = Number(target?.damageValue) || 0;
-      const damageValue = Number.isFinite(value) && value >= 0 ? value : fallback;
-      const damage = useCombined
-        ? formatGameNumber(damageValue)
-        : String(target?.phase1Damage || target?.damage || formatGameNumber(damageValue));
-      return { phase: useCombined ? 3 : 1, damage, damageValue };
+      // The game counts personal damage across phases, including the full last hit.
+      // Zero is a join-only instruction even when Phase 1 dealt damage.
+      const base = target.phase1ActualDamageValue ?? first;
+      const extra = phase === 2 ? target.phase2DamageValue : target.phase3DamageValue;
+      const damageValue = extra > 0 ? Number(base) + Number(extra) : 0;
+      return { phase, damage: formatGameNumber(damageValue), damageValue };
+    }
+
+    function withHubDamageTarget(target) {
+      // Olympus cards cover both damage phases. Wave 3 cards identify the current form.
+      const ascended = target.phased && target.phase3DamageValue > 0;
+      const { damage, damageValue } = battleDamageTarget(target, ascended);
+      return { ...target, damage, damageValue };
     }
 
     function withActualPhaseOneDamage(target, actualDamage) {
-      const actual = Number(actualDamage);
-      if (
-        !target ||
-        target.phased !== true ||
-        !Number.isFinite(actual) ||
-        actual <= 0
-      ) return target;
-      const additional = Math.max(0, Number(target.phase3DamageValue) || 0);
-      const damageValue = actual + additional;
-      return {
-        ...target,
-        phase1ActualDamageValue: actual,
-        damageValue,
-        damage: formatGameNumber(damageValue),
-      };
+      if (!target?.phased && !target?.continuousPhases) return target;
+      if (!Number.isFinite(actualDamage) || actualDamage < 0) return target;
+      return withHubDamageTarget({ ...target, phase1ActualDamageValue: actualDamage });
     }
 
     // Enabled bosses per domain, in visit order. Domains without an enabled boss
@@ -2727,13 +2717,8 @@
             .includes(normalizedCardName)
             ? 2
             : 1;
-          const phaseDamage = wavePhase === 2 ? boss.phase2Damage : boss.phase1Damage;
-          const phaseDamageValue = wavePhase === 2 ? boss.phase2DamageValue : boss.phase1DamageValue;
           push({
-            ...base,
-            wavePhase,
-            damage: boss.continuousPhases === true ? phaseDamage : base.damage,
-            damageValue: boss.continuousPhases === true ? phaseDamageValue : base.damageValue,
+            ...withHubDamageTarget({ ...base, wavePhase }),
             monsterId: String(card.monsterId),
             joined: card.joined,
             userDamage: card.userDamage,
@@ -2769,6 +2754,9 @@
       }
       if (!Number.isFinite(match.damageValue) || match.damageValue <= 0) return false;
       if (match.joined === false) return true;
+      // The configured sum cannot prove completion if the last Phase 1 hit is unknown.
+      if (match.phase1ActualDamageValue == null &&
+          (match.wavePhase === 2 || (match.phased && match.phase3DamageValue > 0))) return true;
       return !reachedTarget(match.userDamage, match.damageValue);
     }
 
@@ -2936,19 +2924,11 @@
       const normalizedPhase2 = continuousPhases && Number.isFinite(phase2DamageValue) && phase2DamageValue >= 0
         ? phase2DamageValue
         : 0;
-      const combinedValue = phased
-        ? normalizedPhase1 + normalizedPhase3
-        : continuousPhases
-          ? (wavePhase === 2 ? normalizedPhase2 : normalizedPhase1)
-          : damageValue;
-      const actualPhase1 = Number(value.phase1ActualDamageValue);
-      const normalizedActualPhase1 = phased && Number.isFinite(actualPhase1) && actualPhase1 > 0
+      const actualPhase1 = Number(value.phase1ActualDamageValue ?? NaN);
+      const normalizedActualPhase1 = (phased || continuousPhases) && Number.isFinite(actualPhase1) && actualPhase1 >= 0
         ? actualPhase1
         : null;
-      const effectiveCombinedValue = normalizedActualPhase1 !== null
-        ? normalizedActualPhase1 + normalizedPhase3
-        : combinedValue;
-      return {
+      return withHubDamageTarget({
         monsterId,
         bossId: String(value.bossId || ''),
         settingsGroup: value.settingsGroup === 'monsters' ? 'monsters' : 'bosses',
@@ -2957,8 +2937,6 @@
         phased,
         continuousPhases,
         wavePhase,
-        damage: formatGameNumber(effectiveCombinedValue),
-        damageValue: effectiveCombinedValue,
         phase1Damage: String(value.phase1Damage ?? formatGameNumber(normalizedPhase1)),
         phase1DamageValue: normalizedPhase1,
         phase2Damage: String(value.phase2Damage ?? '0'),
@@ -2966,7 +2944,7 @@
         phase3Damage: String(value.phase3Damage ?? '0'),
         phase3DamageValue: normalizedPhase3,
         phase1ActualDamageValue: normalizedActualPhase1,
-      };
+      });
     }
 
     function normalizeRunState(value, now = Date.now()) {
@@ -3374,21 +3352,22 @@
         const source = store.read(PHASE1_DAMAGE_KEY);
         const records = {};
         for (const [monsterId, entry] of Object.entries(source || {})) {
-          const damage = Number(entry?.damage);
+          const damage = Number(entry?.damage ?? NaN);
           const at = Number(entry?.at);
-          if (!/^\d+$/.test(monsterId) || !Number.isFinite(damage) || damage <= 0) continue;
+          if (!/^\d+$/.test(monsterId) || !Number.isFinite(damage) || damage < 0) continue;
           if (!Number.isFinite(at) || at <= 0 || t - at > PHASE1_DAMAGE_TTL_MS) continue;
           records[monsterId] = { damage, at };
         }
         return records;
       }
 
-      function rememberPhaseOneDamage(monsterId, damage, t = now()) {
+      function rememberPhaseOneDamage(monsterId, damage, t, exact = false) {
         const id = String(monsterId || '');
-        const value = Number(damage);
-        if (!/^\d+$/.test(id) || !Number.isFinite(value) || value <= 0) return;
+        if (!/^\d+$/.test(id) || !Number.isFinite(damage) || damage < 0) return;
         const records = phaseOneDamageRecords(t);
-        records[id] = { damage: value, at: t };
+        const previous = records[id]?.damage;
+        if (previous === damage || (!exact && previous > damage)) return;
+        records[id] = { damage, at: t };
         const trimmed = Object.fromEntries(
           Object.entries(records)
             .sort((left, right) => right[1].at - left[1].at)
@@ -3397,20 +3376,27 @@
         store.write(PHASE1_DAMAGE_KEY, trimmed);
       }
 
-      function withKnownPhaseOneDamage(match, records) {
-        return logic.withActualPhaseOneDamage(match, records?.[match?.monsterId]?.damage);
+      function withKnownPhaseOneDamage(match, records, t) {
+        let actual = records[match.monsterId]?.damage;
+        if (match.continuousPhases && match.wavePhase === 1 && match.joined && Number.isFinite(match.userDamage)) {
+          // Include manual hits and bosses already above the target on the hub.
+          actual = Math.max(actual ?? 0, match.userDamage);
+          if (actual !== records[match.monsterId]?.damage) rememberPhaseOneDamage(match.monsterId, actual, t);
+        } else if (match.continuousPhases && match.wavePhase === 2 && actual == null) {
+          // First visit in Phase 2. Prefer the battle's breakdown when available.
+          actual = match.userDamage;
+        }
+        return logic.withActualPhaseOneDamage(match, actual);
       }
 
-      function captureActualPhaseOneDamage(run, t = now(), requirePhaseThree = false) {
-        const actual = dom.readActualPhaseOneDamage(doc, { requirePhaseThree });
-        if (
-          !Number.isFinite(actual) ||
-          actual <= 0 ||
-          (run.target?.phased !== true && run.target?.continuousPhases !== true)
-        ) return run;
-        const remembered = phaseOneDamageRecords(t)?.[run.target.monsterId]?.damage;
-        if (remembered !== actual) rememberPhaseOneDamage(run.target.monsterId, actual, t);
-        if (Number(run.target.phase1ActualDamageValue) === actual) return run;
+      function captureActualPhaseOneDamage(run, t, phase) {
+        // At the duel gate all damage is still Phase 1. In later phases only
+        // use the total as a one-time baseline if no better evidence exists.
+        const actual = phase === 1 ? dom.readPlayerDamage(doc)
+          : dom.readActualPhaseOneDamage(doc, phase) ?? run.target.phase1ActualDamageValue ?? dom.readPlayerDamage(doc);
+        if (!Number.isFinite(actual)) return run;
+        rememberPhaseOneDamage(run.target.monsterId, actual, t, true);
+        if (run.target.phase1ActualDamageValue === actual) return run;
         return saveRun({ ...run, target: logic.withActualPhaseOneDamage(run.target, actual) });
       }
 
@@ -3635,7 +3621,7 @@
           bosses: domain.bosses,
           summons: dom.readSummons(doc),
           cards: dom.readMonsterCards(doc),
-        }).map((match) => withKnownPhaseOneDamage(match, phaseOneRecords));
+        }).map((match) => withKnownPhaseOneDamage(match, phaseOneRecords, t));
         const next = logic.chooseNextBoss(matches, run);
         if (!next) {
           advanceDomain(run, plan, t);
@@ -3861,12 +3847,7 @@
         const phaseDuel = dom.findPhaseDuelControl(doc, win.location.origin);
         const ascended = dom.isAscendedBattle(doc);
         if (run.target.phased && phaseDuel) {
-          run = captureActualPhaseOneDamage(run, t);
-        } else if (run.target.phased && ascended) {
-          // On an already-running Phase 3 page, total damage alone is ambiguous.
-          // Subtract the live "Phase DMG" value so the stored Phase 1 base never
-          // grows with every Phase 3 attack.
-          run = captureActualPhaseOneDamage(run, t, true);
+          run = captureActualPhaseOneDamage(run, t, 1);
         }
         if (phaseDuel && run.target.phased && run.target.phase3DamageValue > 0) {
           if (phaseDuel.activeId !== run.target.monsterId) {
@@ -3932,6 +3913,9 @@
 
             // Monster Auto Battle interprets zero as unlimited damage.
             if (damageTarget.damageValue === 0) {
+              if (damageTarget.phase === 1) {
+                rememberPhaseOneDamage(monsterId, dom.readPlayerDamage(doc) ?? 0, now());
+              }
               finishJoinOnly(run, now());
               return;
             }
@@ -3962,8 +3946,12 @@
               log(`Waiting ${BATTLE_ATTACK_SETTLE_MS / 1_000} seconds for all battle attacks to become available.`);
               await wait(BATTLE_ATTACK_SETTLE_MS);
             }
-            const settled = validateBattleRun(visitId, monsterId, now());
+            let settled = validateBattleRun(visitId, monsterId, now());
             if (!settled) return;
+            if (damageTarget.phase > 1) {
+              settled = captureActualPhaseOneDamage(settled, now(), damageTarget.phase);
+              damageTarget = logic.battleDamageTarget(settled.target, damageTarget.phase === 3);
+            }
             configureAndStart(controller, settled, damageTarget, now());
           } catch (error) {
             log(`Starting the boss fight failed: ${error?.message || error}`, 'warn');
@@ -4160,6 +4148,12 @@
         const t = now();
         const run = loadRun(t);
         if (!run || run.finished || run.ownerId !== rt.ownerId || run.target?.monsterId !== fight.monsterId) return;
+
+        if (fight.damageTarget.phase === 1 && (run.target.continuousPhases || run.target.phased) &&
+            state.yourDamage !== fight.lastPhaseOneDamage) {
+          rememberPhaseOneDamage(fight.monsterId, state.yourDamage, t);
+          fight.lastPhaseOneDamage = state.yourDamage;
+        }
 
         if (!state.finished) {
           const damage = Number.isFinite(Number(state.yourDamage)) ? formatGameNumber(state.yourDamage) : '?';
@@ -29089,7 +29083,7 @@
             const defaultDamage = boss.phase2 === true ? boss.defaultPhase2Damage : boss.defaultPhase3Damage;
             ctx.addTextInput({
               id: `boss-${boss.id}-phase${phaseNumber}-damage`,
-              label: `Phase ${phaseNumber} damage target (e.g. 500m, 4b)`,
+              label: `Phase ${phaseNumber} additional damage (e.g. 500m, 4b)`,
               value: bossSettings[damageKey],
               placeholder: defaultDamage || '0',
               inputMode: 'text',
@@ -29110,8 +29104,8 @@
               const phase1 = parseGameNumber(settings?.damage) || 0;
               const additional = parseGameNumber(settings?.[damageKey]) || 0;
               combinedHint.textContent =
-                `Phase 1 target: ${formatGameNumber(phase1)}. Phase ${phaseNumber} target: ` +
-                `${formatGameNumber(additional)}. Combined target: ${formatGameNumber(phase1 + additional)}. ` +
+                `Aim for ${formatGameNumber(phase1)} in Phase 1. In Phase ${phaseNumber}, deal ` +
+                `${formatGameNumber(additional)} on top of your actual Phase 1 damage. ` +
                 'Set a phase to 0 to join and open the battle without attacking.';
             };
             updateCombinedHint(bossSettings);

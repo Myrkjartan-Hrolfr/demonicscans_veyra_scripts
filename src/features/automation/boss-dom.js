@@ -124,22 +124,31 @@ function isDeadBattle(doc) {
   return /\bmonster (?:is )?(?:dead|defeated)\b|\bbattle (?:has )?ended\b/.test(cardText);
 }
 
-function readPhaseThreeDamage(doc) {
-  const values = [];
+function readPhaseDamage(doc, phase) {
+  const labeled = new Set();
+  const unlabeled = new Set();
   for (const chip of doc?.querySelectorAll?.(SELECTORS.phaseDamageChip) || []) {
-    const match = String(chip?.textContent || '').match(/Phase\s*DMG\s*:\s*([\d.,]+\s*[kmbtq]?)/i);
-    const value = parseGameNumber(match?.[1]);
-    if (value !== null && value >= 0) values.push(value);
+    const match = String(chip?.textContent || '').match(/Phase\s*(\d+)?\s*DMG\s*:\s*([\d.,]+\s*[kmbtq]?)/i);
+    if (!match) continue;
+    const value = parseGameNumber(match[2]);
+    if (value === null) continue;
+    const heading = chip.closest?.('.phase-loot-section')?.querySelector?.('.phase-loot-head')?.textContent;
+    const number = match[1] || heading?.match(/Phase\s*(\d+)/i)?.[1];
+    if (Number(number) === phase) labeled.add(value);
+    else if (!number && phase !== 1) unlabeled.add(value);
   }
-  return values.length ? Math.max(...values) : null;
+  // Several different unlabelled chips cannot reliably identify a phase.
+  const values = labeled.size ? labeled : unlabeled;
+  return values.size === 1 ? [...values][0] : null;
 }
 
-function readActualPhaseOneDamage(doc, { requirePhaseThree = false } = {}) {
+function readActualPhaseOneDamage(doc, phase) {
   const total = readPlayerDamage(doc);
-  if (total === null || total <= 0) return null;
-  const phaseThree = readPhaseThreeDamage(doc);
-  if (requirePhaseThree && phaseThree === null) return null;
-  return Math.max(0, total - (phaseThree || 0));
+  const first = readPhaseDamage(doc, 1);
+  if (first !== null && (total === null || first <= total)) return first;
+  if (total === null) return null;
+  const current = readPhaseDamage(doc, phase);
+  return current !== null && current <= total ? total - current : null;
 }
 
 function findPhaseDuelControl(doc, base = 'https://demonicscans.org') {
@@ -207,7 +216,7 @@ module.exports = {
   readCookieText,
   readActualPhaseOneDamage,
   readMonsterCards,
-  readPhaseThreeDamage,
+  readPhaseDamage,
   readPlayerDamage,
   readPlayerHealth,
   isDeadBattle,
